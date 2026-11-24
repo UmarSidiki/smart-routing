@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Smart Routing Manager
+Comment=Manage dynamic multi-WAN routing and tun2socks
+Exec=smart-routing-gui
+Icon=network-transmit-receive
+Terminal=false
+Categories=Network;Settings;System;
+StartupNotify=true

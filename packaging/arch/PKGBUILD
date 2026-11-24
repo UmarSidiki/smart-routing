@@ -1,0 +1,24 @@
+# Maintainer: Smart Routing Contributors
+pkgname=smart-routing
+pkgver=0.2.0
+pkgrel=1
+pkgdesc="Dynamic multi-WAN per-connection load balancing manager for Linux"
+arch=('any')
+url="https://example.invalid/smart-routing"
+license=('MIT')
+depends=('python' 'python-pyqt6' 'polkit' 'iproute2' 'systemd' 'networkmanager')
+optdepends=('tun2socks: Pixel proxy/tunnel mode')
+makedepends=('python-build' 'python-installer' 'python-wheel' 'python-setuptools')
+source=()
+sha256sums=()
+
+build() {
+  cd "$startdir/../.."
+  python -m build --wheel --no-isolation
+}
+
+package() {
+  cd "$startdir/../.."
+  python -m installer --destdir="$pkgdir" dist/*.whl
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

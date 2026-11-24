@@ -1,0 +1,18 @@
+[Unit]
+Description=tun2socks Transparent Proxy Service
+After=network.target
+
+[Service]
+Type=simple
+EnvironmentFile=@USER_HOME@/.config/tun2socks/config.env
+ExecStartPre=-/usr/bin/ip link delete ${TUN_INTERFACE}
+ExecStart=/usr/bin/tun2socks -device ${TUN_INTERFACE} -proxy ${PROXY_TYPE}://${PROXY_IP}:${PROXY_PORT}
+ExecStartPost=/usr/bin/sleep 2
+ExecStartPost=/usr/bin/ip link set dev ${TUN_INTERFACE} up
+ExecStartPost=/usr/local/bin/smart-multipath.sh
+ExecStopPost=-/usr/bin/ip link delete ${TUN_INTERFACE}
+ExecStopPost=-/usr/local/bin/smart-multipath.sh
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

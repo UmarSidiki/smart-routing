@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# NetworkManager dispatcher hook for smart-multipath
+# Args: $1=interface, $2=action
+
+IFACE="$1"
+ACTION="$2"
+
+case "$ACTION" in
+  up|down|dhcp4-change|connectivity-change)
+    /usr/local/bin/smart-multipath.sh &
+    ;;
+esac
+
+exit 0

@@ -1,0 +1,86 @@
+#!/bin/bash
+
+# NetworkManager passes the interface ($1) and the action ($2)
+INTERFACE=$1
+ACTION=$2
+
+# User and Port Configuration
+TARGET_USER="umar"
+PROXY_PORT=1080  # Change this if Easy Proxy uses a different port (e.g., 8080 or 8081)
+
+# Paths (Must be absolute since this runs as root)
+WHITELIST="/home/$TARGET_USER/.config/tun2socks/whitelist.txt"
+CONFIG_FILE="/home/$TARGET_USER/.config/tun2socks/config.env"
+LOG_TAG="tun2socks-automator"
+
+# Helper function to send desktop notifications from root to your user session
+notify_user() {
+    local title="$1"
+    local message="$2"
+    local urgency="${3:-normal}"
+    local icon="${4:-dialog-warning}"
+
+    local user_id
+    user_id=$(id -u "$TARGET_USER" 2>/dev/null)
+
+    if [ -n "$user_id" ]; then
+        sudo -u "$TARGET_USER" \
+            DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$user_id/bus" \
+            notify-send -u "$urgency" -i "$icon" -a "tun2socks" "$title" "$message" 2>/dev/null
+    fi
+}
+
+# Exit if the whitelist doesn't exist
+if [ ! -f "$WHITELIST" ]; then
+    exit 0
+fi
+
+# Check if the current Wi-Fi network ($CONNECTION_ID) is in our whitelist
+if grep -Fxq "$CONNECTION_ID" "$WHITELIST"; then
+
+    if [ "$ACTION" = "up" ]; then
+        logger -t $LOG_TAG "Whitelisted network '$CONNECTION_ID' connected on $INTERFACE."
+
+        # Grab the default gateway IP
+        GATEWAY_IP=$(ip route show default dev "$INTERFACE" | awk '/default/ {print $3}' | head -n 1)
+
+        if [ -n "$GATEWAY_IP" ]; then
+            logger -t $LOG_TAG "Found Gateway IP: $GATEWAY_IP. Probing port $PROXY_PORT..."
+
+            # Port Probe Check (Wait max 2 seconds for Easy Proxy to respond)
+            if nc -z -w 2 "$GATEWAY_IP" "$PROXY_PORT" 2>/dev/null; then
+                logger -t $LOG_TAG "Easy Proxy detected at $GATEWAY_IP:$PROXY_PORT. Starting tun2socks..."
+
+                # Update the config file
+                sed -i "s/^PROXY_IP=.*/PROXY_IP=\"$GATEWAY_IP\"/" "$CONFIG_FILE"
+
+                # Start the service
+                systemctl start tun2socks.service
+                logger -t $LOG_TAG "tun2socks service started successfully."
+
+                # Recompute multipath routes after proxy comes up
+                /usr/local/bin/smart-multipath.sh || true
+
+                # Optional: Send a success notification
+                notify_user "Proxy Activated" "Connected to Easy Proxy via $GATEWAY_IP" "low" "network-vpn"
+            else
+                logger -t $LOG_TAG "Easy Proxy NOT found on $GATEWAY_IP:$PROXY_PORT. Keeping proxy OFF."
+
+                # Ensure proxy remains stopped so you retain normal internet access
+                systemctl stop tun2socks.service
+                /usr/local/bin/smart-multipath.sh || true
+
+                # Send warning notification to turn on Easy Proxy
+                notify_user "Easy Proxy Not Running" "Whitelisted Wi-Fi connected, but Easy Proxy was not detected on your phone. Please start the app." "critical" "dialog-warning"
+            fi
+        else
+            logger -t $LOG_TAG "Error: Could not detect gateway IP."
+        fi
+    fi
+
+    if [ "$ACTION" = "down" ] || [ "$ACTION" = "pre-down" ]; then
+        logger -t $LOG_TAG "Whitelisted network '$CONNECTION_ID' disconnecting. Stopping service."
+        systemctl stop tun2socks.service
+        /usr/local/bin/smart-multipath.sh || true
+    fi
+fi
