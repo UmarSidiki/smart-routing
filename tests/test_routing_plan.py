@@ -34,3 +34,17 @@ def test_plan_includes_wlan_when_tun_down(monkeypatch):
     names = [u.name for u in plan.uplinks]
     assert names == ["wlan0"]
     assert not plan.tun_up
+
+
+def test_apply_current_dry_run(tmp_path):
+    from smart_routing.routing import apply_current
+
+    cfg = tmp_path / "config.env"
+    cfg.write_text('PROXY_MODE="off"\n')
+    weights = tmp_path / "weights"
+
+    res = apply_current(cfg, weights_path=weights, dry_run=True)
+    assert res.get("ok") is True
+    assert res.get("dry_run") is True
+    assert "plan" in res
+

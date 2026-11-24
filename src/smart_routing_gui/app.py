@@ -1322,7 +1322,8 @@ class Main(QMainWindow):
 
     def preview_apply(self):
         try:
-            res = apply_current(CONFIG_FILE, WEIGHTS_FILE, dry_run=True)
+            cfg = Tun2SocksConfig.load(CONFIG_FILE)
+            res = apply_current(cfg, weights_path=WEIGHTS_FILE, dry_run=True)
             plan = res.get("plan", {})
             lines = ["Preview only. Nothing was changed.", ""]
             ups = plan.get("uplinks", [])

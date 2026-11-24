@@ -4,6 +4,7 @@ import fcntl
 import subprocess
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 
 from .discovery import build_route_plan, get_default_routes, route_get
 from .models import RoutePlan
@@ -112,10 +113,22 @@ def clear_all(proxy_ip: str | None) -> dict:
     return {"ok": True, "turned_off": True, "changes": ["removed Smart Routing routes"], "defaults": get_default_routes()}
 
 
-def apply_current(config, weights_path: str = "/etc/smart-multipath.weights", disabled_flag: str | None = None) -> dict:
-    from .config import DISABLED_FLAG, is_enabled
+def apply_current(
+    config: Any = None,
+    weights_path: str = "/etc/smart-multipath.weights",
+    disabled_flag: str | None = None,
+    dry_run: bool = False,
+) -> dict:
+    from .config import DEFAULT_CONFIG_FILE, DISABLED_FLAG, Tun2SocksConfig, is_enabled
 
-    plan = build_route_plan(config, weights_path=weights_path)
+    if config is None or isinstance(config, (str, Path)):
+        cfg = Tun2SocksConfig.load(config or DEFAULT_CONFIG_FILE)
+    else:
+        cfg = config
+
+    plan = build_route_plan(cfg, weights_path=str(weights_path))
+    if dry_run:
+        return {"ok": True, "dry_run": True, "plan": plan.to_dict()}
     if not is_enabled(disabled_flag or DISABLED_FLAG):
-        return clear_all(plan.proxy_ip or config.proxy_ip)
+        return clear_all(plan.proxy_ip or cfg.proxy_ip)
     return apply_plan(plan)
