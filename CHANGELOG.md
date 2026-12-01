@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased
+
+- Security: the route script no longer runs your config file as code. It reads known keys only and checks each value. A linked config file is ignored.
+- Security: the phone hook no longer edits a config file that is a link.
+- Fix: the phone hook had one person's username built in. Setup now fills in the real user and home folder, for new installs.
+- Fix: the phone hook no longer needs `nc`. It checks the phone port with bash.
+- Fix: when a desktop banner cannot be shown, the reason goes to the log instead of being hidden. A missing phone address now also raises a banner.
+- Fix: route changes replace the old route in one step. A failed change keeps the working route. The phone proxy route has no gap while it is updated.
+- Fix: `weights set` with a bad number now explains the problem before asking for a password.
+- Fix: route commands time out instead of hanging.
+- Security: commands that run as root now use a protected, root-owned copy of the program (`/usr/lib/smart-routing/`) through a fixed helper and a polkit policy. Before, root ran code from your home folder. Run Setup once after updating. Check and repair says when the copy is missing or out of date.
+- Fix: `--config` and `--weights` now work after the command name (`smart-routing apply --config FILE`). Before, commands that re-ran themselves with a password prompt failed after the prompt.
+- Fix: the permission prompt now says what Smart Routing wants to do, and one approval covers several actions for a few minutes.
+- New in `status --json` and `check --json`: `program_files` (`managed`, `missing`, `outdated` or `current`).
+- One routing implementation: `smart-routing apply`. The old bash script is now a small shim that calls it (takes effect after Setup runs again). The two copies can no longer drift apart.
+- Fix: network events that arrive while a routing run is in progress are no longer dropped. They are folded into one extra run.
+- Security: bad values in your phone settings (and a fake `tun2socks` process) can no longer reach a command. They fall back to defaults.
+- New: `/run/smart-routing/state.json` and `last_event`, `applied_at` in `status --json`. The phone hook records what happened with `smart-routing event`, so a missed desktop banner no longer hides a problem.
+- New background service (`smart-routing.service`, installed and restarted by Setup). It wakes on network changes instead of waiting for NetworkManager, and it never changes routes more than once every 2 seconds. It is sandboxed by systemd. Routes stay in place if it stops.
+- New: a connection that is up but has no internet is paused, and comes back by itself. Every 15 seconds the service opens a TCP connection to `1.1.1.1:443` and `8.8.8.8:443` over each connection (no data is sent). Turn it off with `HEALTH_CHECK="off"`, change the addresses with `HEALTH_TARGETS`. See docs/security.md. The last connection is never paused.
+- Desktop alerts now come from inside your own session (a user service that watches for phone events), not from root. They work for any user, name the app so your desktop lists it in Notification settings, show each event once, and tell you honestly when Do Not Disturb or a missing alert program hides them. Settings has a switch and a "Send a test alert" button. If the alert service is not set up, the phone hook still sends its own banner.
+- Home now shows a phone problem in plain words (for example when the proxy app on the phone did not answer), so a missed alert hides nothing. A paused connection is shown as information, not as a fault.
+- Fix: "Detect now" in Settings crashed the app when a phone proxy was running.
+- New: `smart-routing report` prints a support summary for bug reports. It hides Wi-Fi names (including ones with apostrophes), hardware addresses, public internet addresses and your user name.
+- Project: real kernel tests in private network namespaces (route replace, failed changes, kernel messages, per-connection probes). Lint (ruff, shellcheck), Python 3.14 and the kernel tests run in CI. A release workflow checks the tag, the version and the changelog, then publishes a wheel, a source archive and checksums. The version now lives in one place. Added SECURITY.md, CONTRIBUTING.md, CODE_OF_CONDUCT.md and issue and pull request templates.
+- Security: the phone hook no longer edits your config file. It records the phone's address in a root-owned file under `/run`, and the tunnel service reads it after your own settings. Root now never writes into a home folder.
+- New: the phone tunnel is checked too. If the proxy app on the phone stops answering, only the tunnel is paused, and it comes back when the app does. The check goes over the real connection to the phone (Wi-Fi or USB cable), never through the tunnel.
+- A phone plugged in by USB with its proxy running now has a documented, tested setup next to your own Wi-Fi. Settings says "Proxy network names", since a cable connection name works too.
+- Tests: the background service runs for real as root in a private network (it reacts to kernel events, pauses a dead connection, leaves routes when stopped), and the unit files are enabled on a scratch root.
+- Wording: the app now says "proxy", not "phone proxy" or "mobile proxy". A proxy can be anywhere: a phone, another computer, or a server. This covers the screens, the setup guide, plain-English results, alerts, the report, the shipped hook and service, the README and the glossary. Commands, flags, `--json` output, config keys and file names are unchanged. A phone stays a named example, and "Phone (USB)" still names a USB device. A test keeps the old wording from coming back.
+- Settings: the proxy networks are now picked from a list, not typed. It shows the Wi-Fi and cable networks saved on your computer, connected ones first, and keeps any name already on your list. "Find my proxy" checks the networks you are connected to and ticks the ones where a proxy answers (a plain connection to the gateway, no data sent, in the background). It never turns anything on by itself: you press Save, because a stranger's network could run a proxy and receive all your traffic. A name can still be added by hand for a network that is not saved yet.
+- Fix: a USB cable named like `enp5s0f3u1i1` is now shown as "Phone (USB)" on Home, not "Ethernet", so the three rows (Wi-Fi, your cable, and the proxy tunnel) make sense.
+- Internal cleanup: one safe file writer and one file installer instead of ten copies; the app reads which connections are paused from data, not from a sentence; the code fingerprint is worked out once, not every 5 seconds; fewer repeated settings reads in the service.
+- Developers: `SMART_ROUTING_ALLOW_TREE=1` runs your source folder as root. `scripts/dev-run.sh` sets it.
+- Tests: network-free checks for the hook, the config reader, route order and the protected copy.
+
 ## 0.2.0 - 2026-11-24
 
 - Home is the main screen. Other pages moved behind "Advanced settings" on Home, with a "Home" button to come back.
