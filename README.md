@@ -4,12 +4,14 @@
 
 [![CI](https://github.com/UmarSidiki/smart-routing/actions/workflows/ci.yml/badge.svg)](https://github.com/UmarSidiki/smart-routing/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
-![Linux](https://img.shields.io/badge/platform-Linux-lightgrey)
+![Rust](https://img.shields.io/badge/rust-1.82%2B-orange)
+![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey)
 
 Plug in Ethernet, join Wi-Fi, connect a phone by USB. Smart Routing spreads your internet activity across all of them. You get more total speed, and if one connection drops, the others keep going. No VPN, no account, no data cap, and your traffic never passes through anyone else's server.
 
 ![Smart Routing home screen](docs/images/home.png)
+
+> **The Rust rewrite in [`rust/`](rust/README.md) is the current version:** one binary, no Python, any Linux distro with `ip`, plus macOS and Windows via the proxy. The old Python app lives on the [`legacy`](../../tree/legacy) branch.
 
 ## Who it is for
 
@@ -57,10 +59,11 @@ You need: Python 3.10+, PyQt6, `iproute2`, NetworkManager, `polkit` (for the pas
 ```bash
 git clone https://github.com/UmarSidiki/smart-routing.git
 cd smart-routing
-./scripts/install.sh        # on Arch it installs missing packages; elsewhere it tells you what to add
+./scripts/install.sh        # builds the Rust app into ~/.local/bin (needs Rust: rustup.rs)
+sudo sr install             # Linux: start the routing service
 ```
 
-The script makes a private Python environment, adds the `smart-routing` and `smart-routing-gui` commands and a menu entry, and opens the app. It is safe to run again.
+The script builds the Rust app and adds `sr` and `smart-routing-gui`. 
 
 ### Flatpak
 

@@ -1,0 +1,14 @@
+[package]
+name = "sr-dl"
+version = "0.1.0"
+description = "Multi-link range downloader: one file fetched over several connections pinned to different links."
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sr-core = { path = "../sr-core" }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+
+[lints]
+workspace = true

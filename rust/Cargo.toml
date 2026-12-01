@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = ["crates/sr-core", "crates/sr-linux", "crates/sr-daemon", "crates/sr-dl", "crates/sr-proxy", "crates/sr-config", "crates/sr-install", "crates/sr-platform", "crates/sr-cli", "crates/sr-gui"]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+rust-version = "1.82"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

@@ -28,7 +28,7 @@ cd smart-routing
 python3 -m venv --system-site-packages .venv      # the system packages provide PyQt6
 .venv/bin/pip install -e ".[gui,dev]"
 .venv/bin/python -m pytest
-./scripts/dev-run.sh                              # run the app from this folder
+./scripts/dev-run.sh                              # run the Rust GUI from this folder
 ```
 
 `dev-run.sh` lets the app's password-protected buttons run **this folder** with full permission, so your edits take effect. Only use it on a machine you control. Normal installs never do this.

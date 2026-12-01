@@ -1,6 +1,0 @@
-[Unit]
-Description=Show a Smart Routing alert
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/smart-routing notify

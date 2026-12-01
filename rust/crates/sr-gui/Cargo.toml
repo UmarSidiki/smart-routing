@@ -1,0 +1,21 @@
+[package]
+name = "sr-gui"
+version = "0.1.0"
+description = "Smart Routing desktop UI (egui)."
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "smart-routing-gui"
+path = "src/main.rs"
+
+[dependencies]
+sr-core = { path = "../sr-core" }
+sr-linux = { path = "../sr-linux" }
+sr-daemon = { path = "../sr-daemon" }
+sr-config = { path = "../sr-config" }
+eframe = "0.38"
+
+[lints]
+workspace = true

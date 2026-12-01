@@ -1,0 +1,15 @@
+[package]
+name = "sr-config"
+version = "0.1.0"
+description = "TOML configuration shared by the CLI, daemon, proxy and GUI."
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sr-core = { path = "../sr-core" }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+
+[lints]
+workspace = true

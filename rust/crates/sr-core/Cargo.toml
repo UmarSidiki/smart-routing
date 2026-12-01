@@ -1,0 +1,10 @@
+[package]
+name = "sr-core"
+version = "0.1.0"
+description = "Smart Routing core: adaptive flow scheduler, speed limits, health and download-splitting plans. Pure logic, no I/O."
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

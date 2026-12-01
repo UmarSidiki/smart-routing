@@ -1,0 +1,13 @@
+[package]
+name = "sr-install"
+version = "0.1.0"
+description = "Installer: places binaries, systemd unit, config and desktop entry on any Linux distro."
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sr-config = { path = "../sr-config" }
+
+[lints]
+workspace = true

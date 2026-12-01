@@ -19,3 +19,4 @@ packaging/**/src/
 packaging/**/pkg/
 .flatpak-builder/
 build-dir/
+rust/target/

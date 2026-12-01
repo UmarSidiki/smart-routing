@@ -1,8 +1,0 @@
-[Unit]
-Description=Watch for Smart Routing phone events
-
-[Path]
-PathChanged=/run/smart-routing/last-event
-
-[Install]
-WantedBy=default.target

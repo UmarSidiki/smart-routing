@@ -1,0 +1,17 @@
+[package]
+name = "sr-daemon"
+version = "0.1.0"
+description = "Smart Routing daemon: device-bound health probes, network-change events, locked route apply, and the engine tying them to sr-core."
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sr-core = { path = "../sr-core" }
+sr-linux = { path = "../sr-linux" }
+sr-config = { path = "../sr-config" }
+sr-platform = { path = "../sr-platform" }
+sr-proxy = { path = "../sr-proxy" }
+
+[lints]
+workspace = true

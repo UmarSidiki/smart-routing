@@ -1,0 +1,156 @@
+//! Everything is written under a `root` directory (`/` in real use) so it is tested in a temp dir.
+
+pub mod distro;
+pub mod files;
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+pub const SERVICE: &str = "smart-routing.service";
+const BINARIES: [&str; 2] = ["sr", "smart-routing-gui"];
+
+/// Paths of everything the installer owns, relative to `root`.
+pub struct Layout {
+    pub bin_dir: PathBuf,
+    pub unit: PathBuf,
+    pub config: PathBuf,
+    pub desktop: PathBuf,
+}
+
+impl Layout {
+    pub fn new(root: &Path) -> Self {
+        Self {
+            bin_dir: root.join("usr/local/bin"),
+            unit: root.join("etc/systemd/system").join(SERVICE),
+            config: root.join("etc/smart-routing/config.toml"),
+            desktop: root.join("usr/share/applications/smart-routing.desktop"),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
+}
+
+#[cfg(not(unix))]
+fn set_mode(_: &Path, _: u32) -> io::Result<()> {
+    Ok(())
+}
+
+fn write(path: &Path, text: &str, mode: u32) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    fs::write(path, text)?;
+    set_mode(path, mode)
+}
+
+/// Copy the binaries found in `from`, write the unit, desktop entry and (never overwriting) config.
+/// The GUI binary is optional so a headless build still installs.
+pub fn install(root: &Path, from: &Path) -> io::Result<Layout> {
+    let layout = Layout::new(root);
+    fs::create_dir_all(&layout.bin_dir)?;
+    for name in BINARIES {
+        let src = from.join(name);
+        if !src.exists() {
+            if name == "sr" {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!("{} not found", src.display()),
+                ));
+            }
+            continue;
+        }
+        let dest = layout.bin_dir.join(name);
+        fs::copy(&src, &dest)?;
+        set_mode(&dest, 0o755)?;
+    }
+    let bin = Path::new("/usr/local/bin");
+    write(&layout.unit, &files::systemd_unit(bin), 0o644)?;
+    write(&layout.desktop, &files::desktop_entry(bin), 0o644)?;
+    if !layout.config.exists() {
+        let text = sr_config::Config::default()
+            .to_toml()
+            .map_err(io::Error::other)?;
+        write(&layout.config, &text, 0o644)?;
+    }
+    Ok(layout)
+}
+
+/// Remove what `install` placed. Config is kept so settings survive a reinstall.
+pub fn uninstall(root: &Path) -> io::Result<Vec<PathBuf>> {
+    let layout = Layout::new(root);
+    let mut files: Vec<PathBuf> = BINARIES.iter().map(|b| layout.bin_dir.join(b)).collect();
+    files.extend([layout.unit, layout.desktop]);
+    let mut removed = Vec::new();
+    for f in files {
+        match fs::remove_file(&f) {
+            Ok(()) => removed.push(f),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(removed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("sr-install-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn install_places_files_and_keeps_existing_config() {
+        let (root, from) = (temp("root"), temp("from"));
+        fs::write(from.join("sr"), "bin").unwrap();
+        let layout = install(&root, &from).unwrap();
+        assert!(layout.bin_dir.join("sr").exists());
+        assert!(!layout.bin_dir.join("smart-routing-gui").exists());
+        assert!(fs::read_to_string(&layout.unit)
+            .unwrap()
+            .contains("ExecStart=/usr/local/bin/sr daemon"));
+        fs::write(&layout.config, "ipv6 = \"off\"\n").unwrap();
+        install(&root, &from).unwrap();
+        assert_eq!(
+            fs::read_to_string(&layout.config).unwrap(),
+            "ipv6 = \"off\"\n"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(layout.bin_dir.join("sr"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o755);
+        }
+    }
+
+    #[test]
+    fn install_without_the_cli_binary_fails() {
+        let (root, from) = (temp("root2"), temp("from2"));
+        assert_eq!(
+            install(&root, &from).err().unwrap().kind(),
+            io::ErrorKind::NotFound
+        );
+    }
+
+    #[test]
+    fn uninstall_removes_files_but_not_config() {
+        let (root, from) = (temp("root3"), temp("from3"));
+        fs::write(from.join("sr"), "bin").unwrap();
+        let layout = install(&root, &from).unwrap();
+        let removed = uninstall(&root).unwrap();
+        assert_eq!(removed.len(), 3);
+        assert!(layout.config.exists() && !layout.unit.exists());
+        assert!(uninstall(&root).unwrap().is_empty());
+    }
+}

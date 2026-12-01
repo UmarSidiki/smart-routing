@@ -1,0 +1,19 @@
+[package]
+name = "sr-platform"
+version = "0.1.0"
+description = "Per-OS adapter: list links, counters, pinned dialing, and (on Linux) route apply."
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sr-linux = { path = "../sr-linux" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+socket2 = { version = "0.6", features = ["all"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
+
+[lints]
+workspace = true

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Rust rewrite in `rust/` (see `rust/README.md`): scheduler, daemon, SOCKS5 proxy, multi-link downloader, TOML config, installer and egui GUI.
+- Rust: phone proxy links. `[[proxies]]` in `config.toml` (SOCKS5 or HTTP, optional login) join the scheduler as phone links, with the 120 s probe and cool-down, and carry traffic through `sr proxy`.
+- The Python app moved to the `legacy` branch; `main` is Rust only. CI now runs fmt, clippy and tests on Linux, macOS and Windows.
+
+## Unreleased
+
 - Security: the route script no longer runs your config file as code. It reads known keys only and checks each value. A linked config file is ignored.
 - Security: the phone hook no longer edits a config file that is a link.
 - Fix: the phone hook had one person's username built in. Setup now fills in the real user and home folder, for new installs.

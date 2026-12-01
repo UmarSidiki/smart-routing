@@ -1,0 +1,255 @@
+//! One TOML file for every setting. Missing keys take defaults, so a partial file is valid.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use sr_core::scheduler::{Settings, V6Mode};
+
+pub const SYSTEM_PATH: &str = "/etc/smart-routing/config.toml";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Ipv6 {
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProxyKind {
+    #[default]
+    Socks5,
+    Http,
+}
+
+/// An upstream proxy (usually a phone sharing its data) that is used as one more link.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProxyConfig {
+    pub name: String,
+    #[serde(default)]
+    pub kind: ProxyKind,
+    /// IP and port, e.g. `192.168.42.129:1080`.
+    pub addr: std::net::SocketAddr,
+    pub user: Option<String>,
+    pub pass: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LinkConfig {
+    /// Relative traffic share; 0 turns the link off. Used when automatic weights are off.
+    pub share: u32,
+    /// Speed cap in Mbit/s for each direction; 0 means unlimited.
+    pub limit_mbit: f64,
+}
+
+impl Default for LinkConfig {
+    fn default() -> Self {
+        Self {
+            share: 1,
+            limit_mbit: 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// Weight links by measured speed instead of the configured shares.
+    pub auto_weights: bool,
+    pub ipv6: Ipv6,
+    /// Keep game traffic (UDP) on one link so the source address stays stable.
+    pub game_mode: bool,
+    pub phone_cooling: bool,
+    pub cool_mbit: f64,
+    pub proxy_listen: String,
+    pub links: BTreeMap<String, LinkConfig>,
+    pub proxies: Vec<ProxyConfig>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        let s = Settings::default();
+        Self {
+            auto_weights: s.auto,
+            ipv6: Ipv6::Auto,
+            game_mode: s.game_mode,
+            phone_cooling: s.phone_cooling,
+            cool_mbit: s.cool_mbit,
+            proxy_listen: "127.0.0.1:1080".into(),
+            links: BTreeMap::new(),
+            proxies: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum ConfigError {
+    Io(io::Error),
+    Parse(toml::de::Error),
+}
+
+impl std::fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(e) => write!(f, "{e}"),
+            Self::Parse(e) => write!(f, "invalid config: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+impl Config {
+    pub fn parse(text: &str) -> Result<Self, ConfigError> {
+        toml::from_str(text).map_err(ConfigError::Parse)
+    }
+
+    /// Read a file; a missing file is the default config, a broken one is an error.
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        match fs::read_to_string(path) {
+            Ok(t) => Self::parse(&t),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(ConfigError::Io(e)),
+        }
+    }
+
+    /// Write atomically so a crash never leaves a half-written file for the daemon to read.
+    pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
+        let text =
+            toml::to_string_pretty(self).map_err(|e| ConfigError::Io(io::Error::other(e)))?;
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir).map_err(ConfigError::Io)?;
+        }
+        let tmp = path.with_extension("toml.tmp");
+        fs::write(&tmp, text).map_err(ConfigError::Io)?;
+        fs::rename(&tmp, path).map_err(ConfigError::Io)
+    }
+
+    pub fn to_toml(&self) -> Result<String, toml::ser::Error> {
+        toml::to_string_pretty(self)
+    }
+
+    pub fn set_share(&mut self, link: &str, share: u32) {
+        self.links.entry(link.to_owned()).or_default().share = share;
+    }
+
+    pub fn settings(&self) -> Settings {
+        Settings {
+            auto: self.auto_weights,
+            game_mode: self.game_mode,
+            phone_cooling: self.phone_cooling,
+            cool_mbit: self.cool_mbit,
+            v6: match self.ipv6 {
+                Ipv6::Auto => V6Mode::Auto,
+                Ipv6::On => V6Mode::On,
+                Ipv6::Off => V6Mode::Off,
+            },
+        }
+    }
+
+    pub fn shares(&self) -> HashMap<String, u32> {
+        self.links
+            .iter()
+            .map(|(n, l)| (n.clone(), l.share))
+            .collect()
+    }
+
+    /// Caps for `Limits` in Mbit/s, only where one is set.
+    pub fn caps(&self) -> HashMap<String, f64> {
+        self.links
+            .iter()
+            .filter(|(_, l)| l.limit_mbit > 0.0)
+            .map(|(n, l)| (n.clone(), l.limit_mbit))
+            .collect()
+    }
+}
+
+/// `$XDG_CONFIG_HOME/smart-routing/config.toml` for users, falling back to the system file.
+pub fn default_path() -> PathBuf {
+    let user = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .map(|d| d.join("smart-routing/config.toml"));
+    match user {
+        Some(p) if p.exists() => p,
+        _ => PathBuf::from(SYSTEM_PATH),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_file_is_all_defaults() {
+        assert_eq!(Config::parse("").unwrap(), Config::default());
+    }
+
+    #[test]
+    fn partial_file_keeps_defaults_for_the_rest() {
+        let c =
+            Config::parse("ipv6 = \"off\"\n[links.wlan0]\nshare = 3\nlimit_mbit = 50.0\n").unwrap();
+        assert_eq!(c.ipv6, Ipv6::Off);
+        assert_eq!(c.proxy_listen, "127.0.0.1:1080");
+        assert_eq!(
+            c.links["wlan0"],
+            LinkConfig {
+                share: 3,
+                limit_mbit: 50.0
+            }
+        );
+        assert_eq!(c.settings().v6, V6Mode::Off);
+    }
+
+    #[test]
+    fn parses_phone_proxies() {
+        let c = Config::parse(
+            "[[proxies]]\nname = \"phone\"\naddr = \"192.168.42.129:1080\"\n[[proxies]]\nname = \"p2\"\nkind = \"http\"\naddr = \"10.0.0.2:8080\"\nuser = \"u\"\npass = \"p\"\n",
+        )
+        .unwrap();
+        assert_eq!(c.proxies.len(), 2);
+        assert_eq!(c.proxies[0].kind, ProxyKind::Socks5);
+        assert_eq!(c.proxies[1].kind, ProxyKind::Http);
+        assert_eq!(c.proxies[1].user.as_deref(), Some("u"));
+        assert!(Config::parse("[[proxies]]\nname = \"x\"\naddr = \"not-an-address\"\n").is_err());
+    }
+
+    #[test]
+    fn shares_and_caps_are_extracted() {
+        let c = Config::parse("[links.a]\nshare = 2\nlimit_mbit = 10.0\n[links.b]\nshare = 0\n")
+            .unwrap();
+        assert_eq!(c.shares()["a"], 2);
+        assert_eq!(c.shares()["b"], 0);
+        let caps = c.caps();
+        assert_eq!(caps.get("a"), Some(&10.0));
+        assert!(!caps.contains_key("b"));
+    }
+
+    #[test]
+    fn bad_input_is_an_error_and_missing_file_is_default() {
+        assert!(Config::parse("ipv6 = \"sometimes\"").is_err());
+        assert!(Config::parse("share = [").is_err());
+        assert_eq!(
+            Config::load(Path::new("/nonexistent/sr.toml")).unwrap(),
+            Config::default()
+        );
+    }
+
+    #[test]
+    fn save_then_load_roundtrips() {
+        let dir = std::env::temp_dir().join(format!("sr-config-{}", std::process::id()));
+        let path = dir.join("config.toml");
+        let mut c = Config::default();
+        c.set_share("eth0", 4);
+        c.game_mode = true;
+        c.save(&path).unwrap();
+        assert_eq!(Config::load(&path).unwrap(), c);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

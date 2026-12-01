@@ -1,0 +1,51 @@
+use std::path::Path;
+
+/// Runs the daemon as root, since it edits routes, and restarts it if it fails.
+pub fn systemd_unit(bin_dir: &Path) -> String {
+    format!(
+        "[Unit]\n\
+         Description=Smart Routing multipath bandwidth bonding\n\
+         After=network-online.target\n\
+         Wants=network-online.target\n\n\
+         [Service]\n\
+         ExecStart={}/sr daemon\n\
+         Restart=on-failure\n\
+         RestartSec=3\n\n\
+         [Install]\n\
+         WantedBy=multi-user.target\n",
+        bin_dir.display()
+    )
+}
+
+pub fn desktop_entry(bin_dir: &Path) -> String {
+    format!(
+        "[Desktop Entry]\n\
+         Type=Application\n\
+         Name=Smart Routing\n\
+         Comment=Combine several internet connections\n\
+         Exec={}/smart-routing-gui\n\
+         Icon=network-wired\n\
+         Categories=Network;\n\
+         Terminal=false\n",
+        bin_dir.display()
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unit_runs_the_daemon_from_the_bin_dir() {
+        let u = systemd_unit(Path::new("/opt/x"));
+        assert!(u.contains("ExecStart=/opt/x/sr daemon\n"));
+        assert!(u.contains("WantedBy=multi-user.target"));
+    }
+
+    #[test]
+    fn desktop_entry_is_a_valid_application() {
+        let d = desktop_entry(Path::new("/usr/local/bin"));
+        assert!(d.starts_with("[Desktop Entry]\nType=Application\n"));
+        assert!(d.contains("Exec=/usr/local/bin/smart-routing-gui\n"));
+    }
+}

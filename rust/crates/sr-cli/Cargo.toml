@@ -1,0 +1,25 @@
+[package]
+name = "sr-cli"
+version = "0.1.0"
+description = "smart-routing command line (Rust)."
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "sr"
+path = "src/main.rs"
+
+[dependencies]
+sr-linux = { path = "../sr-linux" }
+sr-daemon = { path = "../sr-daemon" }
+sr-core = { path = "../sr-core" }
+sr-dl = { path = "../sr-dl" }
+sr-proxy = { path = "../sr-proxy" }
+sr-config = { path = "../sr-config" }
+sr-install = { path = "../sr-install" }
+sr-platform = { path = "../sr-platform" }
+serde_json = "1"
+
+[lints]
+workspace = true

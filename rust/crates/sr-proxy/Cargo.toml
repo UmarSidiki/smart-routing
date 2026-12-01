@@ -1,0 +1,17 @@
+[package]
+name = "sr-proxy"
+version = "0.1.0"
+description = "Local SOCKS5 proxy that spreads each connection over the best link using the sr-core scheduler."
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sr-core = { path = "../sr-core" }
+sr-platform = { path = "../sr-platform" }
+serde_json = "1"
+sr-config = { path = "../sr-config" }
+base64 = "0.22"
+
+[lints]
+workspace = true
