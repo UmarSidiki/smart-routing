@@ -6,9 +6,36 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use sr_core::allowance::Period;
 use sr_core::scheduler::{Settings, V6Mode};
 
 pub const SYSTEM_PATH: &str = "/etc/smart-routing/config.toml";
+
+/// The eight named colours a connection can choose from; the window maps each to a light and a
+/// dark value. Kinds have defaults: Wi-Fi teal, phone amber, wired steel.
+pub const COLORS: [&str; 8] = [
+    "teal", "amber", "steel", "violet", "rose", "lime", "sky", "slate",
+];
+
+/// How apps reach the engine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SharingMode {
+    Off,
+    #[default]
+    Route,
+    Vpn,
+}
+
+impl SharingMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Route => "Route mode",
+            Self::Vpn => "VPN mode",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -58,6 +85,13 @@ pub struct LinkConfig {
     pub share: u32,
     /// Speed cap in Mbit/s for each direction; 0 means unlimited.
     pub limit_mbit: f64,
+    /// Your own name for the connection; shown instead of the adapter name.
+    pub name: Option<String>,
+    /// One of [`COLORS`]; `None` means the kind's default.
+    pub color: Option<String>,
+    /// Data allowance in GB per period; 0 means none.
+    pub allowance_gb: f64,
+    pub period: Period,
 }
 
 impl Default for LinkConfig {
@@ -66,6 +100,10 @@ impl Default for LinkConfig {
             enabled: true,
             share: 1,
             limit_mbit: 0.0,
+            name: None,
+            color: None,
+            allowance_gb: 0.0,
+            period: Period::Month,
         }
     }
 }
@@ -100,6 +138,8 @@ pub struct Config {
     pub proxy_listen: String,
     /// Start the local proxy when the app opens.
     pub proxy_autostart: bool,
+    /// How apps reach the engine: off, kernel routes or the local VPN adapter.
+    pub mode: SharingMode,
     pub links: BTreeMap<String, LinkConfig>,
     pub proxies: Vec<ProxyConfig>,
     /// The first-run welcome has been dismissed.
@@ -120,6 +160,7 @@ impl Default for Config {
             cool_mbit: s.cool_mbit,
             proxy_listen: "127.0.0.1:1080".into(),
             proxy_autostart: true,
+            mode: SharingMode::default(),
             links: BTreeMap::new(),
             proxies: Vec::new(),
             setup_done: false,
@@ -161,6 +202,7 @@ impl Config {
     }
 
     /// Write atomically so a crash never leaves a half-written file for the daemon to read.
+    /// The file is private: it can hold proxy passwords.
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
         let text =
             toml::to_string_pretty(self).map_err(|e| ConfigError::Io(io::Error::other(e)))?;
@@ -169,6 +211,12 @@ impl Config {
         }
         let tmp = path.with_extension("toml.tmp");
         fs::write(&tmp, text).map_err(ConfigError::Io)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))
+                .map_err(ConfigError::Io)?;
+        }
         fs::rename(&tmp, path).map_err(ConfigError::Io)
     }
 
@@ -178,6 +226,25 @@ impl Config {
 
     pub fn set_share(&mut self, link: &str, share: u32) {
         self.links.entry(link.to_owned()).or_default().share = share;
+    }
+
+    /// A connection's settings: the network key first, then the adapter name (older files).
+    pub fn link_for<'a>(&'a self, key: Option<&str>, adapter: &str) -> Option<&'a LinkConfig> {
+        key.and_then(|k| self.links.get(k))
+            .or_else(|| self.links.get(adapter))
+    }
+
+    pub fn share_for(&self, key: Option<&str>, adapter: &str) -> u32 {
+        self.link_for(key, adapter)
+            .map_or(1, |l| if l.in_use() { l.share.max(1) } else { 0 })
+    }
+
+    pub fn cap_for(&self, key: Option<&str>, adapter: &str) -> f64 {
+        self.link_for(key, adapter).map_or(0.0, |l| l.limit_mbit)
+    }
+
+    pub fn enabled_for(&self, key: Option<&str>, adapter: &str) -> bool {
+        self.link_for(key, adapter).is_none_or(LinkConfig::in_use)
     }
 
     /// Switch a connection on or off. Switching on a connection whose share was 0 (the older way
@@ -269,7 +336,8 @@ mod tests {
             LinkConfig {
                 enabled: true,
                 share: 3,
-                limit_mbit: 50.0
+                limit_mbit: 50.0,
+                ..LinkConfig::default()
             }
         );
         assert_eq!(c.settings().v6, V6Mode::Off);

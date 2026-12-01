@@ -1,21 +1,26 @@
 //! The long-running loop: wake on network events or a timer, run one engine round, apply if changed.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{fs, thread};
 
-use sr_config::Config;
+use sr_config::{Config, SharingMode};
+use sr_core::allowance::{self, period_key, Usage};
 use sr_core::clock::SystemClock;
+use sr_linux::identity::{self, Identity};
+use sr_linux::model::Interface;
 use sr_linux::weights;
 
 use crate::engine::{Engine, Round};
 use crate::events::{self, Event};
 use crate::probe;
+use crate::snapshot;
+use crate::usage;
 
 pub const WEIGHTS_FILE: &str = "/etc/smart-multipath.weights";
 pub const DISABLED_FLAG: &str = "/etc/smart-routing/disabled";
@@ -25,9 +30,25 @@ const OWN_METRIC: u32 = 10;
 
 pub use sr_platform::is_root;
 
+pub fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// The service owns the system file; a normal user reads their own.
+pub fn config_path() -> PathBuf {
+    if is_root() {
+        PathBuf::from(sr_config::SYSTEM_PATH)
+    } else {
+        sr_config::default_path()
+    }
+}
+
 /// The config file, or defaults if it is missing or broken (a typo must not stop routing).
 pub fn load_config(log: &dyn Fn(&str)) -> Config {
-    Config::load(&sr_config::default_path()).unwrap_or_else(|e| {
+    Config::load(&config_path()).unwrap_or_else(|e| {
         log(&format!("{e}; using defaults"));
         Config::default()
     })
@@ -42,35 +63,120 @@ pub fn load_weights(config: &Config) -> HashMap<String, u32> {
     shares
 }
 
+/// Shares per adapter, looked up by the network it is on before its adapter name.
+pub fn weights_for(
+    config: &Config,
+    links: &[Interface],
+    identity: &Identity,
+) -> HashMap<String, u32> {
+    let mut shares = fs::read_to_string(WEIGHTS_FILE)
+        .map(|t| weights::parse(&t))
+        .unwrap_or_default();
+    for link in links {
+        let key = identity.key(&link.name);
+        shares.insert(
+            link.name.clone(),
+            config.share_for(key.as_deref(), &link.name),
+        );
+    }
+    for proxy in &config.proxies {
+        shares.insert(proxy.name.clone(), config.share_for(None, &proxy.name));
+    }
+    shares
+}
+
+/// Caps per adapter, also looked up by network first.
+pub fn caps_for(config: &Config, links: &[Interface], identity: &Identity) -> HashMap<String, f64> {
+    let mut caps = HashMap::new();
+    let mut add = |name: &str, key: Option<&str>| {
+        let cap = config.cap_for(key, name);
+        if cap > 0.0 {
+            caps.insert(name.to_owned(), cap);
+        }
+    };
+    for link in links {
+        add(&link.name, identity.key(&link.name).as_deref());
+    }
+    for proxy in &config.proxies {
+        add(&proxy.name, None);
+    }
+    caps
+}
+
 /// The config's upstream proxies in the form the proxy and the health probes use.
 pub fn upstreams(config: &Config) -> Vec<sr_proxy::upstream::Upstream> {
     config.proxies.iter().map(Into::into).collect()
 }
 
+fn blocked_links(
+    config: &Config,
+    links: &[Interface],
+    identity: &Identity,
+    usage: &mut Usage,
+    now: i64,
+) -> HashSet<String> {
+    let mut blocked = HashSet::new();
+    let mut check = |name: &str, key: Option<&str>| {
+        let Some(settings) = config.link_for(key, name) else {
+            return;
+        };
+        if settings.allowance_gb <= 0.0 {
+            return;
+        }
+        let period = period_key(now, settings.period);
+        let store = key.map_or_else(|| name.to_owned(), str::to_owned);
+        if allowance::level(usage.used(&store, &period), settings.allowance_gb)
+            == allowance::Level::Used
+        {
+            blocked.insert(name.to_owned());
+        }
+    };
+    for link in links {
+        check(&link.name, identity.key(&link.name).as_deref());
+    }
+    for proxy in &config.proxies {
+        check(&proxy.name, None);
+    }
+    blocked
+}
+
 /// Run one round against the real host. `apply_now` installs the routes (needs root).
-pub fn run_once(engine: &mut Engine, apply_now: bool) -> Result<Round, String> {
+pub fn run_once(
+    engine: &mut Engine,
+    apply_now: bool,
+    usage: Option<&mut Usage>,
+) -> Result<Round, String> {
     let config = load_config(&|m| eprintln!("smart-routing: {m}"));
-    engine.configure(&config);
-    let upstreams = upstreams(&config);
+    let identity = identity::snapshot();
     let pinned = Arc::clone(&engine.pinned);
     let links = pinned.platform().interfaces()?;
-    let round = engine.step(
-        &links,
-        &load_weights(&config),
-        true,
-        &|link, family| match upstreams.iter().find(|u| u.name == link) {
-            Some(up) => sr_proxy::upstream::probe(up, probe::PROBE_TIMEOUT),
-            None => probe::link_has_internet(&pinned, link, family),
-        },
-    );
+    let caps = caps_for(&config, &links, &identity);
+    engine.configure(&config, &caps);
+    engine.blocked = usage.map_or_else(HashSet::new, |u| {
+        blocked_links(&config, &links, &identity, u, unix_now())
+    });
+    let shares = weights_for(&config, &links, &identity);
+    let upstreams = upstreams(&config);
+    let mut round = engine.step(&links, &shares, true, &|link, family| match upstreams
+        .iter()
+        .find(|u| u.name == link)
+    {
+        Some(up) => sr_proxy::upstream::probe(up, probe::PROBE_TIMEOUT),
+        None => probe::link_has_internet(&pinned, link, family),
+    });
+    round.identity = identity;
     if apply_now && round.changed {
         if Path::new(DISABLED_FLAG).exists() {
             return Ok(round);
         }
-        let links: Vec<String> = round.plan.uplinks.iter().map(|u| u.name.clone()).collect();
-        if let Err(e) = sr_linux::sysctl::apply(Path::new("/"), &links) {
-            engine.invalidate();
-            return Err(format!("kernel settings: {e}"));
+        if config.mode == SharingMode::Off {
+            let _ = sr_linux::sysctl::restore(Path::new("/"));
+        } else {
+            let names: Vec<String> = round.plan.uplinks.iter().map(|u| u.name.clone()).collect();
+            if let Err(e) = sr_linux::sysctl::apply(Path::new("/"), &names) {
+                engine.invalidate();
+                return Err(format!("kernel settings: {e}"));
+            }
         }
         if let Err(e) = pinned.platform().apply(&round.plan) {
             engine.invalidate();
@@ -113,19 +219,121 @@ pub fn run_forever(log: &dyn Fn(&str)) -> Result<(), String> {
     if !is_root() {
         return Err("the daemon changes routes and must run as root".into());
     }
+    #[cfg(target_os = "linux")]
+    {
+        run_forever_linux(&mut engine, log)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (&engine, log);
+        Err("the background service runs on Linux only".into())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn run_forever_linux(engine: &mut Engine, log: &dyn Fn(&str)) -> Result<(), String> {
+    use crate::control::Control;
+    use sr_api::Snapshot;
+
+    let mut usage = usage::load(Path::new(usage::PATH));
+    let control = Arc::new(Control::new(engine));
+    control
+        .serve()
+        .map_err(|e| format!("cannot open the control socket: {e}"))?;
+    if let Err(e) = snapshot::write_version(Path::new("/")) {
+        log(&format!("cannot write the version file: {e}"));
+    }
+    let config = load_config(log);
+    if config.proxy_autostart {
+        if let Err(e) = control.start_proxy(&config.proxy_listen) {
+            log(&format!("local proxy not started: {e}"));
+        }
+    }
     let rx = spawn_monitor().map_err(|e| format!("cannot start `ip monitor`: {e}"))?;
+    let mut last_bytes: HashMap<String, u64> = HashMap::new();
+    let mut warned: HashSet<String> = HashSet::new();
+    let mut last_save = Instant::now();
     loop {
-        match run_once(&mut engine, true) {
-            Ok(r) if r.changed => log(&format!(
-                "applied: ip {}",
-                r.commands
-                    .iter()
-                    .map(|c| c.join(" "))
-                    .collect::<Vec<_>>()
-                    .join("; ip ")
-            )),
-            Ok(_) => {}
-            Err(e) => log(&format!("apply failed: {e}")),
+        match run_once(engine, true, Some(&mut usage)) {
+            Ok(round) => {
+                if round.changed {
+                    log(&format!(
+                        "applied: ip {}",
+                        round
+                            .commands
+                            .iter()
+                            .map(|c| c.join(" "))
+                            .collect::<Vec<_>>()
+                            .join("; ip ")
+                    ));
+                }
+                let config = load_config(log);
+                let stats = engine
+                    .scheduler
+                    .lock()
+                    .map(|s| s.snapshot())
+                    .unwrap_or_default();
+                let now = unix_now();
+                for s in stats.iter().filter(|s| s.present) {
+                    let key = round
+                        .identity
+                        .key(&s.name)
+                        .unwrap_or_else(|| s.name.clone());
+                    let period = config
+                        .link_for(round.identity.key(&s.name).as_deref(), &s.name)
+                        .map_or(sr_core::allowance::Period::Month, |l| l.period);
+                    let total = s.bytes_in + s.bytes_out;
+                    let delta =
+                        total.saturating_sub(last_bytes.insert(s.name.clone(), total).unwrap_or(0));
+                    usage.add(&key, &period_key(now, period), delta);
+                    if let Some(settings) =
+                        config.link_for(round.identity.key(&s.name).as_deref(), &s.name)
+                    {
+                        let used = usage.used(&key, &period_key(now, settings.period));
+                        if allowance::level(used, settings.allowance_gb) == allowance::Level::Near
+                            && warned.insert(key.clone())
+                        {
+                            log(&format!(
+                                "{} has used {:.0}% of its data allowance",
+                                key,
+                                allowance::fraction(used, settings.allowance_gb) * 100.0
+                            ));
+                        }
+                    }
+                }
+                if last_save.elapsed() >= Duration::from_secs(10) {
+                    if let Err(e) = usage::save(Path::new(usage::PATH), &usage) {
+                        log(&format!("cannot save data usage: {e}"));
+                    }
+                    last_save = Instant::now();
+                }
+                let snap = snapshot::build(
+                    &round,
+                    &stats,
+                    &config,
+                    &mut usage,
+                    control.proxy_listen(),
+                    true,
+                    None,
+                );
+                *control.snapshot.lock().unwrap_or_else(|e| e.into_inner()) = Some(snap);
+            }
+            Err(e) => {
+                log(&format!("apply failed: {e}"));
+                let stats = engine
+                    .scheduler
+                    .lock()
+                    .map(|s| s.snapshot())
+                    .unwrap_or_default();
+                let snap = Snapshot {
+                    service: true,
+                    stats: stats.iter().map(sr_api::LinkSnapshot::from).collect(),
+                    proxy_listen: control.proxy_listen(),
+                    error: Some(e),
+                    ..Snapshot::default()
+                };
+                *control.snapshot.lock().unwrap_or_else(|e| e.into_inner()) = Some(snap);
+            }
         }
         engine.tick(TICK.as_secs_f64());
         match rx.recv_timeout(TICK) {
@@ -135,7 +343,10 @@ pub fn run_forever(log: &dyn Fn(&str)) -> Result<(), String> {
                 while rx.try_recv().is_ok() {}
             }
             Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return Err("`ip monitor` ended".into()),
+            Err(RecvTimeoutError::Disconnected) => {
+                let _ = usage::save(Path::new(usage::PATH), &usage);
+                return Err("`ip monitor` ended".into());
+            }
         }
     }
 }

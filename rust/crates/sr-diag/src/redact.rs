@@ -25,6 +25,19 @@ fn is_ipv6(t: &str) -> bool {
 
 /// Token = run of address characters; classify each and mask the sensitive ones.
 pub fn scrub(text: &str) -> String {
+    scrub_tokens(text)
+}
+
+/// Also hide known names and paths (Wi-Fi networks, USB serials, display names, user, home).
+pub fn scrub_with(text: &str, secrets: &[String]) -> String {
+    let mut hidden = text.to_owned();
+    for secret in secrets.iter().filter(|s| s.len() >= 2) {
+        hidden = hidden.replace(secret.as_str(), "[hidden]");
+    }
+    scrub_tokens(&hidden)
+}
+
+fn scrub_tokens(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut token = String::new();
     let flush = |token: &mut String, out: &mut String| {
@@ -32,7 +45,9 @@ pub fn scrub(text: &str) -> String {
         let tail = &token[t.len()..];
         if is_mac(t) {
             out.push_str("xx:xx:xx:xx:xx:xx");
-        } else if is_ipv4(t) {
+        } else if is_ipv4(t)
+            || (t.contains("::ffff:") && is_ipv4(t.rsplit(':').next().unwrap_or_default()))
+        {
             out.push_str("x.x.x.x");
         } else if is_ipv6(t) {
             out.push_str("[ipv6]");

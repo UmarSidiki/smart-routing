@@ -194,6 +194,12 @@ fn product_name(device: &Path) -> Option<String> {
     None
 }
 
+/// Whether sysfs calls this adapter a phone tether. Used by network identity.
+pub fn phone_by_sysfs(name: &str) -> bool {
+    let info = sysfs_info(name);
+    info.is_phone(name)
+}
+
 fn sysfs_info(name: &str) -> Sysfs {
     let base = Path::new("/sys/class/net").join(name);
     let wireless = base.join("wireless").exists() || base.join("phy80211").exists();

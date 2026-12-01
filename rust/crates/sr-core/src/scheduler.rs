@@ -27,7 +27,8 @@ const STANDBY_RATE: f64 = 125_000.0;
 const COOL_AFTER: f64 = 180.0;
 const COOL_RESUME: f64 = 90.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum LinkState {
     Unknown,
     Up,

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- One engine: the background service now owns the scheduler, the local proxy and the config. The window and `sr` read a shared snapshot and send changes over `/run/smart-routing/control.sock`; anyone may read, while changes come from root or users listed in `/etc/smart-routing/users`.
+- `sr on`, `sr off`, `sr mode routes|vpn`, `sr status`, `sr set-share` and `sr config` use the running service; without it they behave as before.
+- Settings are keyed by the network (NetworkManager name, USB phone serial, then adapter), so a name, colour, share, cap or allowance stays with the phone or Wi-Fi network rather than the adapter.
+- Connections have an optional display name, one of eight colours, and a data allowance per day, week or month. At 80% the service warns; at 100% the connection gets no new flows until the period resets. Usage is kept in `/var/lib/smart-routing/usage.json`.
+- The config file is written 0600 because it can hold proxy passwords; the socket sends it with passwords replaced by a list of names, and changes are merged back on save.
+- Health compares the window and service versions and says when the service is unreachable. Support reports also hide network names, USB serials, display names, the user name, the home path and IPv4-mapped IPv6 addresses.
 - Use is separate from share: a connection can be switched off in the window and by `enabled = false`, and an old `share = 0` still means off. Shares no longer hide "Off" on the proxy path.
 - Route mode now balances IPv6: a `-6` multipath default when every link has IPv6, or an immediate IPv4 fallback when they do not; `On` leaves IPv6 alone and `Off` always blocks.
 - Route mode sets and restores the kernel's per-flow multipath hashing and loose `rp_filter`; Health checks both.

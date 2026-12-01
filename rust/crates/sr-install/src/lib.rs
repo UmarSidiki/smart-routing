@@ -16,6 +16,8 @@ pub struct Layout {
     pub bin_dir: PathBuf,
     pub unit: PathBuf,
     pub config: PathBuf,
+    /// Users besides root who may change settings through the control socket.
+    pub users: PathBuf,
     pub desktop: PathBuf,
 }
 
@@ -25,6 +27,7 @@ impl Layout {
             bin_dir: root.join("usr/local/bin"),
             unit: root.join("etc/systemd/system").join(SERVICE),
             config: root.join("etc/smart-routing/config.toml"),
+            users: root.join("etc/smart-routing/users"),
             desktop: root.join("usr/share/applications/smart-routing.desktop"),
         }
     }
@@ -50,8 +53,9 @@ fn write(path: &Path, text: &str, mode: u32) -> io::Result<()> {
 }
 
 /// Copy the binaries found in `from`, write the unit, desktop entry and (never overwriting) config.
-/// The GUI binary is optional so a headless build still installs.
-pub fn install(root: &Path, from: &Path) -> io::Result<Layout> {
+/// The GUI binary is optional so a headless build still installs. `user` is the person who ran
+/// `sr install`; they may change settings without root through the control socket.
+pub fn install(root: &Path, from: &Path, user: Option<u32>) -> io::Result<Layout> {
     let layout = Layout::new(root);
     fs::create_dir_all(&layout.bin_dir)?;
     for name in BINARIES {
@@ -76,7 +80,10 @@ pub fn install(root: &Path, from: &Path) -> io::Result<Layout> {
         let text = sr_config::Config::default()
             .to_toml()
             .map_err(io::Error::other)?;
-        write(&layout.config, &text, 0o644)?;
+        write(&layout.config, &text, 0o600)?;
+    }
+    if let Some(uid) = user.filter(|u| *u != 0) {
+        write(&layout.users, &format!("{uid}\n"), 0o644)?;
     }
     Ok(layout)
 }
@@ -85,7 +92,7 @@ pub fn install(root: &Path, from: &Path) -> io::Result<Layout> {
 pub fn uninstall(root: &Path) -> io::Result<Vec<PathBuf>> {
     let layout = Layout::new(root);
     let mut files: Vec<PathBuf> = BINARIES.iter().map(|b| layout.bin_dir.join(b)).collect();
-    files.extend([layout.unit, layout.desktop]);
+    files.extend([layout.unit, layout.desktop, layout.users]);
     let mut removed = Vec::new();
     for f in files {
         match fs::remove_file(&f) {
@@ -112,14 +119,14 @@ mod tests {
     fn install_places_files_and_keeps_existing_config() {
         let (root, from) = (temp("root"), temp("from"));
         fs::write(from.join("sr"), "bin").unwrap();
-        let layout = install(&root, &from).unwrap();
+        let layout = install(&root, &from, None).unwrap();
         assert!(layout.bin_dir.join("sr").exists());
         assert!(!layout.bin_dir.join("smart-routing-gui").exists());
         let unit = fs::read_to_string(&layout.unit).unwrap();
         assert!(unit.contains("ExecStart=/usr/local/bin/sr daemon"));
         assert!(unit.contains("ExecStopPost=/usr/local/bin/sr cleanup"));
         fs::write(&layout.config, "ipv6 = \"off\"\n").unwrap();
-        install(&root, &from).unwrap();
+        install(&root, &from, None).unwrap();
         assert_eq!(
             fs::read_to_string(&layout.config).unwrap(),
             "ipv6 = \"off\"\n"
@@ -139,7 +146,7 @@ mod tests {
     fn install_without_the_cli_binary_fails() {
         let (root, from) = (temp("root2"), temp("from2"));
         assert_eq!(
-            install(&root, &from).err().unwrap().kind(),
+            install(&root, &from, None).err().unwrap().kind(),
             io::ErrorKind::NotFound
         );
     }
@@ -148,10 +155,26 @@ mod tests {
     fn uninstall_removes_files_but_not_config() {
         let (root, from) = (temp("root3"), temp("from3"));
         fs::write(from.join("sr"), "bin").unwrap();
-        let layout = install(&root, &from).unwrap();
+        let layout = install(&root, &from, None).unwrap();
         let removed = uninstall(&root).unwrap();
         assert_eq!(removed.len(), 3);
         assert!(layout.config.exists() && !layout.unit.exists());
         assert!(uninstall(&root).unwrap().is_empty());
+    }
+
+    #[test]
+    fn install_records_the_user_who_may_change_settings() {
+        let (root, from) = (temp("root4"), temp("from4"));
+        fs::write(from.join("sr"), "bin").unwrap();
+        let layout = install(&root, &from, Some(1000)).unwrap();
+        assert_eq!(fs::read_to_string(&layout.users).unwrap(), "1000\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&layout.config).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "config is private");
+        }
+        fs::remove_dir_all(root).ok();
+        fs::remove_dir_all(from).ok();
     }
 }

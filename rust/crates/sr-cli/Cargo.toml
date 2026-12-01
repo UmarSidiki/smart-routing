@@ -20,6 +20,7 @@ sr-config = { path = "../sr-config" }
 sr-install = { path = "../sr-install" }
 sr-platform = { path = "../sr-platform" }
 sr-diag = { path = "../sr-diag" }
+sr-api = { path = "../sr-api" }
 serde_json = "1"
 
 [lints]

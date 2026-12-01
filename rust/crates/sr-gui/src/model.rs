@@ -3,9 +3,10 @@
 use std::collections::{HashMap, VecDeque};
 
 use eframe::egui;
+use sr_api::Snapshot;
 use sr_linux::model::Interface;
 
-use crate::backend::{Backend, Snapshot};
+use crate::backend::Backend;
 use crate::events::Feed;
 use crate::jobs::{Health, Shared};
 use crate::notify;

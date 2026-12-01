@@ -1,7 +1,8 @@
 //! Pure presentation logic: wording and number formatting. No egui here, so it is unit tested.
 
+use sr_api::LinkSnapshot;
 use sr_core::family::Family;
-use sr_core::scheduler::{LinkState, SlotStats};
+use sr_core::scheduler::LinkState;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -18,7 +19,7 @@ pub struct Headline {
 }
 
 /// The one-sentence answer shown at the top of Home.
-pub fn headline(stats: &[SlotStats], error: Option<&str>) -> Headline {
+pub fn headline(stats: &[LinkSnapshot], error: Option<&str>) -> Headline {
     let say = |tone, title: &str, detail: &str| Headline {
         tone,
         title: title.into(),
@@ -118,8 +119,8 @@ pub fn fmt_bytes(bytes: u64) -> String {
 mod tests {
     use super::*;
 
-    fn stat(name: &str, state: LinkState) -> SlotStats {
-        SlotStats {
+    fn stat(name: &str, state: LinkState) -> LinkSnapshot {
+        LinkSnapshot::from(&sr_core::scheduler::SlotStats {
             name: name.into(),
             state: [state, LinkState::Unknown],
             weight: [1.0, 1.0],
@@ -136,7 +137,7 @@ mod tests {
             limit_mbit: 0.0,
             phone: false,
             cooling: false,
-        }
+        })
     }
 
     #[test]

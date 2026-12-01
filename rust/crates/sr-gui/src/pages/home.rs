@@ -1,6 +1,6 @@
 use eframe::egui::{self, RichText, Ui};
+use sr_api::LinkSnapshot;
 use sr_core::family::Family;
-use sr_core::scheduler::SlotStats;
 
 use super::title;
 use crate::model::{Model, TOTAL};
@@ -18,7 +18,7 @@ pub fn show(ui: &mut Ui, m: &mut Model) {
         ui.label("Looking at your connections…");
         return;
     };
-    let stats: Vec<SlotStats> = snap.stats.iter().filter(|s| s.present).cloned().collect();
+    let stats: Vec<LinkSnapshot> = snap.stats.iter().filter(|s| s.present).cloned().collect();
     let paused = snap.plan.paused.clone();
     let off = snap.plan.switched_off.clone();
     let warnings = snap.plan.warnings.clone();
@@ -52,7 +52,7 @@ pub fn show(ui: &mut Ui, m: &mut Model) {
     }
 }
 
-fn hero(ui: &mut Ui, m: &Model, stats: &[SlotStats], head: &view::Headline) {
+fn hero(ui: &mut Ui, m: &Model, stats: &[LinkSnapshot], head: &view::Headline) {
     tinted_card(ui, tone_color(head.tone), |ui| {
         ui.horizontal(|ui| {
             let icon = match head.tone {
@@ -112,7 +112,7 @@ fn hero(ui: &mut Ui, m: &Model, stats: &[SlotStats], head: &view::Headline) {
     });
 }
 
-fn link_card(ui: &mut Ui, m: &mut Model, s: &SlotStats, paused: bool, off: bool) {
+fn link_card(ui: &mut Ui, m: &mut Model, s: &LinkSnapshot, paused: bool, off: bool) {
     let state = s.state[Family::V4.idx()];
     let tone = view::status_tone(state, paused, off);
     card(ui, |ui| {

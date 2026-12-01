@@ -2,8 +2,9 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use sr_api::LinkSnapshot;
 use sr_core::family::Family;
-use sr_core::scheduler::{LinkState, SlotStats};
+use sr_core::scheduler::LinkState;
 
 const KEEP: usize = 200;
 
@@ -31,7 +32,7 @@ pub struct Feed {
 impl Feed {
     /// Compare with the previous round; returns the events that are new.
     /// The first round only records a baseline.
-    pub fn observe(&mut self, at: &str, stats: &[SlotStats]) -> Vec<Event> {
+    pub fn observe(&mut self, at: &str, stats: &[LinkSnapshot]) -> Vec<Event> {
         let first = self.last.is_empty();
         let mut fresh = Vec::new();
         let mut now = HashMap::new();
@@ -98,8 +99,8 @@ fn change(
 mod tests {
     use super::*;
 
-    fn stat(name: &str, state: LinkState, cooling: bool) -> SlotStats {
-        SlotStats {
+    fn stat(name: &str, state: LinkState, cooling: bool) -> LinkSnapshot {
+        LinkSnapshot::from(&sr_core::scheduler::SlotStats {
             name: name.into(),
             state: [state; 2],
             weight: [1.0; 2],
@@ -116,7 +117,7 @@ mod tests {
             limit_mbit: 0.0,
             phone: false,
             cooling,
-        }
+        })
     }
 
     #[test]

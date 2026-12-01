@@ -40,7 +40,10 @@ fn main() -> ExitCode {
         Some("install") => install(),
         Some("uninstall") => uninstall(),
         Some("cleanup") => cleanup(),
-        Some("status") => status(),
+        Some("on") => set_mode(sr_config::SharingMode::Route),
+        Some("off") => set_mode(sr_config::SharingMode::Off),
+        Some("mode") => mode(&args),
+        Some("status") => status(json),
         Some("set-share") => set_share(&args),
         Some("config") => show_config(),
         Some("doctor") => diag::doctor(),
@@ -58,7 +61,7 @@ fn main() -> ExitCode {
             Err(e) => fail(&e),
         },
         _ => {
-            eprintln!("usage: sr <links|plan|apply [--dry-run]|download URL [-o FILE] [--links a,b]|proxy [--listen ADDR]|scan|install|uninstall|cleanup|status|set-share LINK N|config|doctor|report|speedtest [URL]|daemon> [--json]");
+            eprintln!("usage: sr <links|plan|apply [--dry-run]|download URL [-o FILE] [--links a,b]|proxy [--listen ADDR]|on|off|mode vpn|routes|scan|install|uninstall|cleanup|status|set-share LINK N|config|doctor|report|speedtest [URL]|daemon> [--json]");
             ExitCode::from(2)
         }
     }
@@ -86,7 +89,7 @@ fn round(json: bool, apply: bool) -> ExitCode {
         return fail("applying routes needs root (use --dry-run to preview)");
     }
     let mut engine = Engine::new(Arc::new(SystemClock::new()), 1);
-    let result = service::run_once(&mut engine, apply);
+    let result = service::run_once(&mut engine, apply, None);
     let Round { plan, commands, .. } = match result {
         Ok(r) => r,
         Err(e) => return fail(&e),
@@ -203,13 +206,13 @@ fn proxy(args: &[String]) -> ExitCode {
     let scheduler = Arc::clone(&engine.scheduler);
     let pinned = Arc::clone(&engine.pinned);
     let upstreams = Arc::clone(&engine.upstreams);
-    if let Err(e) = service::run_once(&mut engine, false) {
+    if let Err(e) = service::run_once(&mut engine, false, None) {
         return fail(&e);
     }
     std::thread::spawn(move || loop {
         std::thread::sleep(REFRESH);
         engine.tick(REFRESH.as_secs_f64());
-        if let Err(e) = service::run_once(&mut engine, false) {
+        if let Err(e) = service::run_once(&mut engine, false, None) {
             eprintln!("smart-routing: refresh failed: {e}");
         }
     });
@@ -242,10 +245,62 @@ fn cleanup() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// One round, then a table of what the scheduler knows about each link.
-fn status() -> ExitCode {
+fn client() -> Option<sr_api::Client> {
+    sr_api::Client::connect_default()
+}
+
+fn reply_error(reply: &sr_api::Response) -> Option<String> {
+    (!reply.ok).then(|| {
+        reply
+            .error
+            .clone()
+            .unwrap_or_else(|| "the service refused the request".into())
+    })
+}
+
+fn print_snapshot(snap: &sr_api::Snapshot, json: bool) -> ExitCode {
+    if json {
+        println!("{}", serde_json::to_string(snap).expect("serialize"));
+        return ExitCode::SUCCESS;
+    }
+    if let Some(e) = &snap.error {
+        eprintln!("warning: {e}");
+    }
+    println!(
+        "{:<12} {:<10} {:<8} {:>7} {:>8} {:>6}  SERVICE",
+        "LINK", "NAME", "STATE", "WEIGHT", "LIMIT", "FLOWS"
+    );
+    for s in snap.stats.iter().filter(|s| s.present) {
+        let limit = if s.limit_mbit > 0.0 {
+            format!("{} Mbit", s.limit_mbit)
+        } else {
+            "none".into()
+        };
+        println!(
+            "{:<12} {:<10} {:<8} {:>7.2} {:>8} {:>6}  {}",
+            s.name,
+            s.display_name.as_deref().unwrap_or(&s.name),
+            format!("{:?}", s.state[0]),
+            s.weight[0],
+            limit,
+            s.active,
+            if s.usable { "yes" } else { "no" }
+        );
+    }
+    ExitCode::SUCCESS
+}
+
+/// The service's live view when it runs; a fresh one-round engine otherwise.
+fn status(json: bool) -> ExitCode {
+    if let Some(client) = client() {
+        if let Ok(reply) = client.call(&sr_api::Request::Snapshot) {
+            if let Some(snap) = reply.snapshot.filter(|_| reply.ok) {
+                return print_snapshot(&snap, json);
+            }
+        }
+    }
     let mut engine = Engine::new(Arc::new(SystemClock::new()), 1);
-    if let Err(e) = service::run_once(&mut engine, false) {
+    if let Err(e) = service::run_once(&mut engine, false, None) {
         return fail(&e);
     }
     let stats = engine
@@ -253,26 +308,9 @@ fn status() -> ExitCode {
         .lock()
         .map(|s| s.snapshot())
         .unwrap_or_default();
-    println!(
-        "{:<10} {:<8} {:>7} {:>8} {:>6}",
-        "LINK", "STATE", "WEIGHT", "LIMIT", "FLOWS"
-    );
-    for s in stats.iter().filter(|s| s.present) {
-        let limit = if s.limit_mbit > 0.0 {
-            format!("{} Mbit", s.limit_mbit)
-        } else {
-            "none".into()
-        };
-        println!(
-            "{:<10} {:<8} {:>7.2} {:>8} {:>6}",
-            s.name,
-            format!("{:?}", s.state[0]),
-            s.weight[0],
-            limit,
-            s.active
-        );
-    }
-    ExitCode::SUCCESS
+    let mut snap = sr_api::Snapshot::from_parts(&stats, Default::default(), Vec::new(), None);
+    snap.service = false;
+    print_snapshot(&snap, json)
 }
 
 fn set_share(args: &[String]) -> ExitCode {
@@ -280,6 +318,21 @@ fn set_share(args: &[String]) -> ExitCode {
     else {
         return fail("usage: sr set-share LINK N   (0 turns the link off)");
     };
+    if let Some(client) = client() {
+        match client.call(&sr_api::Request::SetShare {
+            link: link.clone(),
+            share,
+        }) {
+            Ok(reply) => match reply_error(&reply) {
+                Some(e) => return fail(&e),
+                None => {
+                    println!("{link}: share {share} saved by the service");
+                    return ExitCode::SUCCESS;
+                }
+            },
+            Err(e) => eprintln!("warning: the service did not answer ({e}); writing the file"),
+        }
+    }
     let path = sr_config::default_path();
     let mut config = match sr_config::Config::load(&path) {
         Ok(c) => c,
@@ -296,6 +349,15 @@ fn set_share(args: &[String]) -> ExitCode {
 }
 
 fn show_config() -> ExitCode {
+    if let Some(client) = client() {
+        if let Ok(reply) = client.call(&sr_api::Request::GetConfig) {
+            if let Some(view) = reply.config.filter(|_| reply.ok) {
+                println!("# {}", sr_api::DEFAULT_SOCKET);
+                print!("{}", view.config.to_toml().unwrap_or_default());
+                return ExitCode::SUCCESS;
+            }
+        }
+    }
     let path = sr_config::default_path();
     match sr_config::Config::load(&path) {
         Ok(c) => {
@@ -304,6 +366,49 @@ fn show_config() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => fail(&e.to_string()),
+    }
+}
+
+/// `sr mode vpn|routes|off`; `sr on` and `sr off` are the short forms.
+fn mode(args: &[String]) -> ExitCode {
+    let wanted = args
+        .iter()
+        .skip(1)
+        .find(|a| !a.starts_with("--"))
+        .map(String::as_str);
+    let mode = match wanted {
+        Some("vpn") => sr_config::SharingMode::Vpn,
+        Some("route" | "routes") => sr_config::SharingMode::Route,
+        Some("off") => sr_config::SharingMode::Off,
+        _ => return fail("usage: sr mode vpn|routes|off"),
+    };
+    set_mode(mode)
+}
+
+fn set_mode(mode: sr_config::SharingMode) -> ExitCode {
+    if let Some(client) = client() {
+        if let Ok(reply) = client.call(&sr_api::Request::SetMode { mode }) {
+            match reply_error(&reply) {
+                Some(e) => return fail(&e),
+                None => {
+                    println!("Sharing: {}", mode.label());
+                    return ExitCode::SUCCESS;
+                }
+            }
+        }
+    }
+    let path = service::config_path();
+    let mut config = match sr_config::Config::load(&path) {
+        Ok(c) => c,
+        Err(e) => return fail(&e.to_string()),
+    };
+    config.mode = mode;
+    match config.save(&path) {
+        Ok(()) => {
+            println!("Sharing: {} (saved to {})", mode.label(), path.display());
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(&format!("cannot write {}: {e}", path.display())),
     }
 }
 
@@ -338,7 +443,11 @@ fn install() -> ExitCode {
         Some(d) => d,
         None => return fail("cannot locate the running binary"),
     };
-    let layout = match install(std::path::Path::new("/"), &from) {
+    let user = std::env::var("SUDO_UID")
+        .or_else(|_| std::env::var("PKEXEC_UID"))
+        .ok()
+        .and_then(|u| u.parse::<u32>().ok());
+    let layout = match install(std::path::Path::new("/"), &from, user) {
         Ok(l) => l,
         Err(e) => return fail(&format!("install failed: {e}")),
     };

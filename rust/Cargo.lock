@@ -3445,10 +3445,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "sr-api"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sr-config",
+ "sr-core",
+ "sr-linux",
+]
+
+[[package]]
 name = "sr-cli"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "sr-api",
  "sr-config",
  "sr-core",
  "sr-daemon",
@@ -3472,11 +3484,17 @@ dependencies = [
 [[package]]
 name = "sr-core"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "sr-daemon"
 version = "0.1.0"
 dependencies = [
+ "rustix 1.1.6",
+ "serde_json",
+ "sr-api",
  "sr-config",
  "sr-core",
  "sr-linux",
@@ -3508,6 +3526,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "eframe",
+ "sr-api",
  "sr-config",
  "sr-core",
  "sr-daemon",

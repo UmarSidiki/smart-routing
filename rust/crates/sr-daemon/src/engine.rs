@@ -5,10 +5,12 @@ use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 
+use sr_config::SharingMode;
 use sr_core::clock::Clock;
 use sr_core::family::Family;
 use sr_core::scheduler::{LinkState, NicSpec, Scheduler, Settings, V6Mode};
-use sr_linux::model::{Interface, RoutePlan};
+use sr_linux::identity::Identity;
+use sr_linux::model::{Interface, RoutePlan, V6Policy};
 use sr_linux::{plan, route_cmd};
 use sr_platform::Pinned;
 use sr_proxy::dial::{set_upstreams, UpstreamTable};
@@ -23,6 +25,10 @@ pub struct Engine {
     proxies: Vec<NicSpec>,
     /// The IPv6 setting from the config, used when building the route plan.
     pub v6: V6Mode,
+    /// Connections whose data allowance is used up: listed, but no new flows.
+    pub blocked: HashSet<String>,
+    /// Off, Route or VPN. Off removes our routes and leaves normal routing.
+    pub mode: SharingMode,
     last_commands: Option<Vec<Vec<String>>>,
 }
 
@@ -31,6 +37,10 @@ pub struct Round {
     pub commands: Vec<Vec<String>>,
     /// False when the commands equal the previous round's, so nothing needs to run.
     pub changed: bool,
+    /// Which network each adapter is on, for settings and names.
+    pub identity: Identity,
+    /// The adapters this round saw.
+    pub interfaces: Vec<Interface>,
 }
 
 /// Share 0 means the person switched the connection off: it stays listed but carries nothing.
@@ -58,6 +68,8 @@ impl Engine {
             upstreams: UpstreamTable::default(),
             proxies: Vec::new(),
             v6: V6Mode::Auto,
+            blocked: HashSet::new(),
+            mode: SharingMode::default(),
             last_commands: None,
         }
     }
@@ -75,19 +87,23 @@ impl Engine {
             .filter(|i| i.candidate && i.is_up() && !i.ipv4.is_empty())
             .enumerate()
             .map(|(n, i)| {
-                nic_spec(
+                let mut nic = nic_spec(
                     n as u32,
                     i,
                     weights.get(&i.name).copied().unwrap_or(1),
                     i.phone || sr_linux::discovery::looks_like_phone(&i.name),
-                )
+                );
+                if self.blocked.contains(&i.name) {
+                    nic.usable = false;
+                }
+                nic
             })
             .chain(self.proxies.iter().enumerate().map(|(n, p)| {
                 let share = weights.get(&p.name).copied().unwrap_or(1);
                 NicSpec {
                     index: 1000 + n as u32,
                     weight: share.max(1) as f64,
-                    usable: share > 0,
+                    usable: share > 0 && !self.blocked.contains(&p.name),
                     ..p.clone()
                 }
             }))
@@ -126,7 +142,17 @@ impl Engine {
             .filter(|s| s.present && s.state[Family::V4.idx()] == LinkState::Down)
             .map(|s| s.name)
             .collect();
-        let plan = plan::build(interfaces, weights, &paused, health_on, self.v6);
+        let mut plan = plan::build(interfaces, weights, &paused, health_on, self.v6);
+        if self.mode == SharingMode::Off {
+            plan.uplinks.clear();
+            plan.paused.clear();
+            plan.switched_off = interfaces
+                .iter()
+                .filter(|i| i.candidate && i.is_up())
+                .map(|i| i.name.clone())
+                .collect();
+            plan.v6 = V6Policy::Leave;
+        }
         let commands = route_cmd::commands(&plan);
         let changed = self.last_commands.as_ref() != Some(&commands);
         self.last_commands = Some(commands.clone());
@@ -134,11 +160,13 @@ impl Engine {
             plan,
             commands,
             changed,
+            identity: Identity::default(),
+            interfaces: interfaces.to_vec(),
         }
     }
 
     /// Push the config's settings and speed caps into the shared scheduler.
-    pub fn configure(&mut self, config: &sr_config::Config) {
+    pub fn configure(&mut self, config: &sr_config::Config, caps: &HashMap<String, f64>) {
         set_upstreams(&self.upstreams, config.proxies.iter().map(Into::into));
         self.proxies = config
             .proxies
@@ -155,9 +183,10 @@ impl Engine {
             .collect();
         let settings = config.settings();
         self.v6 = settings.v6;
+        self.mode = config.mode;
         let mut sched = lock(&self.scheduler);
         sched.settings = settings;
-        sched.limits.set_all(&config.caps());
+        sched.limits.set_all(caps);
     }
 
     /// Advance speed measurements by `dt` seconds using each link's kernel byte counters.
@@ -221,7 +250,7 @@ mod tests {
             "[[proxies]]\nname = \"phone\"\naddr = \"192.168.42.129:1080\"\n",
         )
         .unwrap();
-        e.configure(&cfg);
+        e.configure(&cfg, &HashMap::new());
         let ls = [link("eno1", "1.1.1.1")];
         let r = e.step(&ls, &HashMap::new(), true, &|_, _| true);
         assert_eq!(r.plan.uplinks.len(), 1);

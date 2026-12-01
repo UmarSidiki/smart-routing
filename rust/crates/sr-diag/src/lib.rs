@@ -24,6 +24,10 @@ pub struct Facts {
     /// `net.ipv4.fib_multipath_hash_policy` and its IPv6 twin, as read from `/proc/sys`.
     pub hash_v4: Option<String>,
     pub hash_v6: Option<String>,
+    /// The version the running service reported, if it is reachable.
+    pub service_version: Option<String>,
+    /// Names and paths that must never appear in a support report.
+    pub secrets: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -206,6 +210,26 @@ fn linux_checks(f: &Facts) -> Vec<Check> {
         ),
     });
     if f.service_installed {
+        out.push(match &f.service_version {
+            Some(v) if *v == f.version => check(
+                "Service version",
+                Level::Ok,
+                "The window and the service are the same version.",
+                "",
+            ),
+            Some(v) => check(
+                "Service version",
+                Level::Warn,
+                &format!("The window is {} but the service is {v}.", f.version),
+                "Reinstall with `sudo sr install` so both match.",
+            ),
+            None => check(
+                "Service version",
+                Level::Warn,
+                "The running service did not report its version.",
+                "Restart it with `sudo systemctl restart smart-routing`.",
+            ),
+        });
         let both = f.hash_v4.as_deref() == Some("1") && f.hash_v6.as_deref() == Some("1");
         out.push(if both {
             check(
@@ -266,7 +290,7 @@ pub fn report(f: &Facts, checks: &[Check], log_tail: &str) -> String {
     }
     s.push_str("\n== Recent log ==\n");
     s.push_str(log_tail);
-    redact::scrub(&s)
+    redact::scrub_with(&s, &f.secrets)
 }
 
 #[cfg(test)]

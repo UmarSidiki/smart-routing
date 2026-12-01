@@ -3,6 +3,7 @@
 //! [`discovery::snapshot`] and the CLI shell out.
 
 pub mod discovery;
+pub mod identity;
 pub mod model;
 pub mod plan;
 pub mod route_cmd;

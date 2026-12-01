@@ -13,6 +13,33 @@ fn service_active() -> Option<bool> {
     Some(String::from_utf8_lossy(&out.stdout).trim() == "active")
 }
 
+fn service_version() -> Option<String> {
+    std::fs::read_to_string("/run/smart-routing/version")
+        .ok()
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+}
+
+/// Names, serials and paths that a shared report must not reveal.
+fn secrets() -> Vec<String> {
+    let identity = sr_linux::identity::snapshot();
+    let mut out: Vec<String> = identity.networks.values().cloned().collect();
+    out.extend(identity.serials.values().map(|(serial, _)| serial.clone()));
+    if let Ok(config) = sr_config::Config::load(Path::new(sr_config::SYSTEM_PATH)) {
+        out.extend(config.links.values().filter_map(|l| l.name.clone()));
+    }
+    for key in ["USER", "LOGNAME", "HOME"] {
+        if let Ok(v) = std::env::var(key) {
+            if !v.is_empty() {
+                out.push(v);
+            }
+        }
+    }
+    out.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    out.dedup();
+    out
+}
+
 pub fn facts(interfaces: Vec<sr_linux::model::Interface>, is_root: bool) -> Facts {
     let layout = sr_install::Layout::new(Path::new("/"));
     let (hash_v4, hash_v6) = sr_linux::sysctl::hash_policies(Path::new("/"));
@@ -29,6 +56,8 @@ pub fn facts(interfaces: Vec<sr_linux::model::Interface>, is_root: bool) -> Fact
         os: std::env::consts::OS.into(),
         hash_v4,
         hash_v6,
+        service_version: service_version(),
+        secrets: secrets(),
     }
 }
 

@@ -27,6 +27,8 @@ fn healthy() -> Facts {
         os: "linux".into(),
         hash_v4: Some("1".into()),
         hash_v6: Some("1".into()),
+        service_version: Some("1".into()),
+        secrets: Vec::new(),
     }
 }
 
@@ -66,6 +68,44 @@ fn the_report_contains_no_addresses() {
         assert!(!r.contains(leak), "{leak} leaked:\n{r}");
     }
     assert!(r.contains("wlan0") && r.contains("[ipv6]") && r.contains("x.x.x.x"));
+}
+
+#[test]
+fn reports_hide_network_names_serials_and_the_home_path() {
+    let mut f = healthy();
+    f.secrets = vec![
+        "Home-5G".into(),
+        "ABC123".into(),
+        "/home/umar".into(),
+        "umar".into(),
+    ];
+    let r = report(
+        &f,
+        &run_checks(&f),
+        "joined Home-5G from /home/umar (user umar), phone serial ABC123",
+    );
+    for leak in ["Home-5G", "ABC123", "/home/umar", "umar"] {
+        assert!(!r.contains(leak), "{leak} leaked:\n{r}");
+    }
+    assert!(r.contains("[hidden]"));
+}
+
+#[test]
+fn a_different_service_version_is_a_warning() {
+    let mut f = healthy();
+    f.service_version = Some("0.0.9".into());
+    let c = run_checks(&f);
+    let ver = c.iter().find(|c| c.name == "Service version").unwrap();
+    assert_eq!(ver.level, Level::Warn);
+    assert!(ver.detail.contains("0.0.9"));
+}
+
+#[test]
+fn ipv4_mapped_ipv6_is_masked() {
+    assert_eq!(
+        redact::scrub("peer ::ffff:203.0.113.9 connected"),
+        "peer x.x.x.x connected"
+    );
 }
 
 #[test]
