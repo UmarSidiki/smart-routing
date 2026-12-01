@@ -1,6 +1,6 @@
 //! Small reusable pieces: cards, pills, status dots, sparklines.
 
-use eframe::egui::{self, Color32, RichText, Sense, Stroke, Ui};
+use eframe::egui::{self, Color32, Response, RichText, Sense, Stroke, Ui};
 
 use crate::theme;
 use crate::view::Tone;
@@ -14,9 +14,23 @@ pub fn tone_color(t: Tone) -> Color32 {
 }
 
 pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    card_with(ui, theme::CARD, theme::BORDER, add)
+}
+
+/// A card tinted by a status color, for the one card that sums everything up.
+pub fn tinted_card<R>(ui: &mut Ui, tint: Color32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    card_with(
+        ui,
+        theme::CARD.lerp_to_gamma(tint, 0.10),
+        tint.gamma_multiply(0.5),
+        add,
+    )
+}
+
+fn card_with<R>(ui: &mut Ui, fill: Color32, border: Color32, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new()
-        .fill(theme::CARD)
-        .stroke(Stroke::new(1.0, theme::BORDER))
+        .fill(fill)
+        .stroke(Stroke::new(1.0, border))
         .corner_radius(12)
         .inner_margin(16)
         .show(ui, |ui| {
@@ -50,7 +64,11 @@ pub fn muted(ui: &mut Ui, text: impl Into<String>) {
 pub fn big_number(ui: &mut Ui, label: &str, value: &str, color: Color32) {
     ui.vertical(|ui| {
         ui.label(RichText::new(label).small().color(theme::MUTED));
-        ui.label(RichText::new(value).size(22.0).strong().color(color));
+        ui.label(
+            RichText::new(value)
+                .font(egui::FontId::new(24.0, theme::semibold()))
+                .color(color),
+        );
     });
 }
 
@@ -58,38 +76,183 @@ pub fn primary_button(text: &str) -> egui::Button<'static> {
     egui::Button::new(RichText::new(text).strong().color(Color32::BLACK)).fill(theme::ACCENT)
 }
 
-/// Line graph of several series on one scale, newest on the right.
-pub fn sparkline(ui: &mut Ui, height: f32, series: &[(&[f32], Color32)]) {
+/// Status as icon + word in the tone's color, so color is never the only signal.
+pub fn status_badge(ui: &mut Ui, tone: Option<Tone>, text: &str) {
+    let (icon, color) = match tone {
+        Some(Tone::Good) => (icons::CHECK_CIRCLE, theme::GOOD),
+        Some(Tone::Warn) => (icons::WARNING, theme::WARN),
+        Some(Tone::Bad) => (icons::X_CIRCLE, theme::BAD),
+        None => (icons::WIFI_SLASH, theme::MUTED),
+    };
+    ui.label(RichText::new(format!("{icon}  {text}")).color(color));
+}
+
+/// iOS-style switch; returns the response with `changed()` set on a flip.
+pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
+    let (rect, mut resp) = ui.allocate_exact_size(egui::vec2(40.0, 22.0), Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let t = ui.ctx().animate_bool_responsive(resp.id, *on);
+    let track = theme::BORDER.lerp_to_gamma(theme::ACCENT, t);
+    let painter = ui.painter();
+    painter.rect_filled(rect, 11, track);
+    let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, t);
+    painter.circle_filled(egui::pos2(x, rect.center().y), 8.0, Color32::WHITE);
+    resp
+}
+
+/// A setting row: switch on the left, label and help text beside it.
+pub fn setting_row(ui: &mut Ui, on: &mut bool, label: &str, help: &str) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        changed = toggle(ui, on).changed();
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(RichText::new(label).font(egui::FontId::new(15.0, theme::semibold())));
+            ui.label(RichText::new(help).small().color(theme::MUTED));
+        });
+    });
+    changed
+}
+
+/// Pick one of a few options, shown side by side. Returns true when the choice changed.
+pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> bool {
+    let mut changed = false;
+    egui::Frame::new()
+        .fill(theme::BG)
+        .stroke(Stroke::new(1.0, theme::BORDER))
+        .corner_radius(8)
+        .inner_margin(2)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.horizontal(|ui| {
+                for (v, label) in options {
+                    let selected = *value == *v;
+                    let text = RichText::new(*label).color(if selected {
+                        Color32::BLACK
+                    } else {
+                        theme::TEXT
+                    });
+                    let button = egui::Button::new(text)
+                        .fill(if selected {
+                            theme::ACCENT
+                        } else {
+                            Color32::TRANSPARENT
+                        })
+                        .stroke(Stroke::NONE)
+                        .min_size(egui::vec2(40.0, 26.0));
+                    if ui.add(button).clicked() && !selected {
+                        *value = *v;
+                        changed = true;
+                    }
+                }
+            });
+        });
+    changed
+}
+
+/// One line of a chart: what it is called, its samples and its fixed color.
+pub struct Line<'a> {
+    pub label: &'a str,
+    pub values: &'a [f32],
+    pub color: Color32,
+}
+
+fn fill_under(painter: &egui::Painter, pts: &[egui::Pos2], bottom: f32, color: Color32) {
+    let mut mesh = egui::Mesh::default();
+    let top = color.gamma_multiply(0.28);
+    let base = color.gamma_multiply(0.0);
+    for (i, p) in pts.iter().enumerate() {
+        mesh.colored_vertex(*p, top);
+        mesh.colored_vertex(egui::pos2(p.x, bottom), base);
+        if i > 0 {
+            let k = (i * 2) as u32;
+            mesh.add_triangle(k - 2, k - 1, k);
+            mesh.add_triangle(k - 1, k, k + 1);
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// Line chart on one scale, newest on the right: soft grid, filled first line,
+/// a readout under the pointer and a legend (always shown for two or more lines).
+pub fn chart(ui: &mut Ui, height: f32, lines: &[Line<'_>]) {
     let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 6, Color32::from_rgb(18, 22, 30));
-    let max = series
+    painter.rect_filled(rect, 8, theme::BG);
+    let max = lines
         .iter()
-        .flat_map(|(v, _)| v.iter().copied())
-        .fold(1.0_f32, f32::max);
-    for (values, color) in series {
-        if values.len() < 2 {
+        .flat_map(|l| l.values.iter().copied())
+        .fold(1.0_f32, f32::max)
+        * 1.1;
+    let plot = rect.shrink2(egui::vec2(8.0, 10.0));
+    for frac in [0.25, 0.5, 0.75] {
+        let y = plot.bottom() - plot.height() * frac;
+        painter.hline(
+            plot.x_range(),
+            y,
+            Stroke::new(1.0, theme::BORDER.gamma_multiply(0.5)),
+        );
+    }
+    let point = |i: usize, n: usize, v: f32| {
+        egui::pos2(
+            plot.left() + plot.width() * i as f32 / (n.max(2) - 1) as f32,
+            plot.bottom() - plot.height() * (v / max),
+        )
+    };
+    for (n, line) in lines.iter().enumerate() {
+        if line.values.len() < 2 {
             continue;
         }
-        let step = rect.width() / (values.len() - 1) as f32;
-        let pts = values
+        let pts: Vec<_> = line
+            .values
             .iter()
             .enumerate()
-            .map(|(i, v)| {
-                egui::pos2(
-                    rect.left() + step * i as f32,
-                    rect.bottom() - 4.0 - (rect.height() - 8.0) * (v / max),
-                )
-            })
+            .map(|(i, v)| point(i, line.values.len(), *v))
             .collect();
-        painter.add(egui::Shape::line(pts, Stroke::new(1.8, *color)));
+        if n == 0 {
+            fill_under(&painter, &pts, plot.bottom(), line.color);
+        }
+        painter.add(egui::Shape::line(pts, Stroke::new(2.0, line.color)));
     }
     painter.text(
-        rect.left_top() + egui::vec2(6.0, 3.0),
+        rect.left_top() + egui::vec2(10.0, 4.0),
         egui::Align2::LEFT_TOP,
-        format!("{max:.0} Mbit/s"),
+        format!("{:.0} Mbit/s", max / 1.1),
         egui::FontId::proportional(11.0),
         theme::MUTED,
     );
+    if let (Some(pos), Some(first)) = (resp.hover_pos(), lines.first()) {
+        let n = first.values.len();
+        if n >= 2 {
+            let i = (((pos.x - plot.left()) / plot.width()) * (n - 1) as f32)
+                .round()
+                .clamp(0.0, (n - 1) as f32) as usize;
+            let x = point(i, n, 0.0).x;
+            painter.vline(x, plot.y_range(), Stroke::new(1.0, theme::MUTED));
+            let readout: Vec<String> = lines
+                .iter()
+                .filter_map(|l| {
+                    l.values
+                        .get(i)
+                        .map(|v| format!("{}  {v:.1} Mbit/s", l.label))
+                })
+                .collect();
+            resp.on_hover_text(readout.join("\n"));
+        }
+    }
+    if lines.len() >= 2 {
+        ui.horizontal(|ui| {
+            for l in lines {
+                dot(ui, l.color);
+                ui.label(RichText::new(l.label).small().color(theme::MUTED));
+                ui.add_space(8.0);
+            }
+        });
+    }
 }
+
+use crate::icons;

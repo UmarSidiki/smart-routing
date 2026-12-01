@@ -1,6 +1,10 @@
 mod app;
 mod backend;
+mod events;
+mod icons;
+mod jobs;
 mod model;
+mod notify;
 mod pages;
 mod store;
 mod theme;

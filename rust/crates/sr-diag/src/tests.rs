@@ -1,0 +1,71 @@
+use super::*;
+
+fn nic(name: &str, gw: bool) -> Interface {
+    Interface {
+        name: name.into(),
+        state: "UP".into(),
+        ipv4: vec!["192.168.1.20".into()],
+        ipv6: vec![],
+        gateway: gw.then(|| "192.168.1.1".into()),
+        candidate: true,
+        tun: false,
+    }
+}
+
+fn healthy() -> Facts {
+    Facts {
+        interfaces: vec![nic("wlan0", true), nic("eth0", true)],
+        is_root: true,
+        service_installed: true,
+        service_active: Some(true),
+        config_found: true,
+        version: "1".into(),
+        os: "linux".into(),
+    }
+}
+
+#[test]
+fn a_healthy_setup_passes_everything() {
+    assert_eq!(overall(&run_checks(&healthy())), Level::Ok);
+}
+
+#[test]
+fn no_connection_is_a_failure_and_one_is_a_warning() {
+    let mut f = healthy();
+    f.interfaces.clear();
+    assert_eq!(overall(&run_checks(&f)), Level::Fail);
+    f.interfaces = vec![nic("wlan0", true)];
+    assert_eq!(run_checks(&f)[0].level, Level::Warn);
+}
+
+#[test]
+fn a_stopped_service_says_how_to_fix_it() {
+    let mut f = healthy();
+    f.service_active = Some(false);
+    let c = run_checks(&f);
+    let svc = c.iter().find(|c| c.name == "Background service").unwrap();
+    assert_eq!(svc.level, Level::Fail);
+    assert!(svc.fix.contains("systemctl"));
+}
+
+#[test]
+fn the_report_contains_no_addresses() {
+    let f = healthy();
+    let r = report(
+        &f,
+        &run_checks(&f),
+        "link up 192.168.1.20 via fe80::1ff:fe23:4567:890a aa:bb:cc:dd:ee:ff",
+    );
+    for leak in ["192.168", "fe80", "aa:bb"] {
+        assert!(!r.contains(leak), "{leak} leaked:\n{r}");
+    }
+    assert!(r.contains("wlan0") && r.contains("[ipv6]") && r.contains("x.x.x.x"));
+}
+
+#[test]
+fn scrub_leaves_times_and_plain_words_alone() {
+    assert_eq!(
+        redact::scrub("12:30:45 started v1.2 ok."),
+        "12:30:45 started v1.2 ok."
+    );
+}

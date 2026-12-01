@@ -6,7 +6,9 @@ use super::title;
 use crate::model::{Model, TOTAL};
 use crate::theme;
 use crate::view::{self, fmt_bytes, fmt_rate, Tone};
-use crate::widgets::{big_number, card, dot, muted, pill, sparkline, tone_color};
+use crate::widgets::{
+    big_number, card, chart, muted, pill, segmented, status_badge, tinted_card, tone_color, Line,
+};
 
 const CARD_MIN_WIDTH: f32 = 330.0;
 
@@ -22,9 +24,10 @@ pub fn show(ui: &mut Ui, m: &mut Model) {
     let warnings = snap.plan.warnings.clone();
     let head = view::headline(&stats, snap.error.as_deref());
 
+    super::welcome::show(ui, m, stats.len());
     hero(ui, m, &stats, &head);
     for w in &warnings {
-        ui.colored_label(theme::WARN, format!("⚠ {w}"));
+        ui.colored_label(theme::WARN, format!("{}  {w}", crate::icons::WARNING));
     }
     ui.add_space(4.0);
     ui.label(RichText::new("Connections").strong().size(18.0));
@@ -50,10 +53,15 @@ pub fn show(ui: &mut Ui, m: &mut Model) {
 }
 
 fn hero(ui: &mut Ui, m: &Model, stats: &[SlotStats], head: &view::Headline) {
-    card(ui, |ui| {
+    tinted_card(ui, tone_color(head.tone), |ui| {
         ui.horizontal(|ui| {
-            dot(ui, tone_color(head.tone));
-            ui.label(RichText::new(&head.title).size(22.0).strong());
+            let icon = match head.tone {
+                Tone::Good => crate::icons::CHECK_CIRCLE,
+                Tone::Warn => crate::icons::WARNING,
+                Tone::Bad => crate::icons::X_CIRCLE,
+            };
+            ui.label(RichText::new(icon).size(26.0).color(tone_color(head.tone)));
+            ui.label(RichText::new(&head.title).font(egui::FontId::new(22.0, theme::semibold())));
         });
         muted(ui, head.detail.clone());
         ui.add_space(6.0);
@@ -84,7 +92,22 @@ fn hero(ui: &mut Ui, m: &Model, stats: &[SlotStats], head: &view::Headline) {
                 s.down.iter().copied().collect::<Vec<f32>>(),
                 s.up.iter().copied().collect::<Vec<f32>>(),
             );
-            sparkline(ui, 70.0, &[(&d, theme::ACCENT), (&u, theme::GOOD)]);
+            chart(
+                ui,
+                90.0,
+                &[
+                    Line {
+                        label: "Download",
+                        values: &d,
+                        color: theme::ACCENT,
+                    },
+                    Line {
+                        label: "Upload",
+                        values: &u,
+                        color: theme::GOOD,
+                    },
+                ],
+            );
         }
     });
 }
@@ -94,7 +117,6 @@ fn link_card(ui: &mut Ui, m: &mut Model, s: &SlotStats, paused: bool, off: bool)
     let tone = view::status_tone(state, paused, off);
     card(ui, |ui| {
         ui.horizontal(|ui| {
-            dot(ui, tone.map_or(theme::MUTED, tone_color));
             ui.label(RichText::new(&s.name).size(17.0).strong());
             if s.phone {
                 pill(ui, "PHONE", theme::ACCENT);
@@ -103,13 +125,7 @@ fn link_card(ui: &mut Ui, m: &mut Model, s: &SlotStats, paused: bool, off: bool)
                 pill(ui, "COOLING", theme::WARN);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let color = match tone {
-                    Some(Tone::Good) => theme::GOOD,
-                    Some(Tone::Bad) => theme::BAD,
-                    Some(Tone::Warn) => theme::WARN,
-                    None => theme::MUTED,
-                };
-                ui.label(RichText::new(view::status_text(state, paused, off)).color(color));
+                status_badge(ui, tone, view::status_text(state, paused, off));
             });
         });
         muted(ui, addresses(m, &s.name));
@@ -123,7 +139,22 @@ fn link_card(ui: &mut Ui, m: &mut Model, s: &SlotStats, paused: bool, off: bool)
                 h.down.iter().copied().collect::<Vec<f32>>(),
                 h.up.iter().copied().collect::<Vec<f32>>(),
             );
-            sparkline(ui, 48.0, &[(&d, theme::ACCENT), (&u, theme::GOOD)]);
+            chart(
+                ui,
+                60.0,
+                &[
+                    Line {
+                        label: "Download",
+                        values: &d,
+                        color: theme::ACCENT,
+                    },
+                    Line {
+                        label: "Upload",
+                        values: &u,
+                        color: theme::GOOD,
+                    },
+                ],
+            );
         }
         controls(ui, m, &s.name);
         muted(
@@ -166,16 +197,15 @@ fn controls(ui: &mut Ui, m: &mut Model, name: &str) {
     let mut save = false;
     ui.horizontal(|ui| {
         ui.label("Share");
-        let r = ui.add(
-            egui::Slider::new(&mut link.share, 0..=5).custom_formatter(|v, _| {
-                if v == 0.0 {
-                    "off".into()
-                } else {
-                    format!("{v}×")
-                }
-            }),
-        );
-        save |= r.drag_stopped() || (r.changed() && !r.dragged());
+        let options = [
+            (0, "Off"),
+            (1, "1×"),
+            (2, "2×"),
+            (3, "3×"),
+            (4, "4×"),
+            (5, "5×"),
+        ];
+        save |= segmented(ui, &mut link.share, &options);
     });
     ui.horizontal(|ui| {
         ui.label("Speed cap");

@@ -68,7 +68,7 @@ impl Engine {
                     n as u32,
                     i,
                     weights.get(&i.name).copied().unwrap_or(1),
-                    false,
+                    sr_linux::discovery::looks_like_phone(&i.name),
                 )
             })
             .chain(self.proxies.iter().enumerate().map(|(n, p)| NicSpec {

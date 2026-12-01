@@ -1,0 +1,43 @@
+//! Gather `Facts` from the running system.
+
+use std::process::Command;
+
+use crate::Facts;
+
+fn service_active() -> Option<bool> {
+    let out = Command::new("systemctl")
+        .args(["is-active", sr_install::SERVICE])
+        .output()
+        .ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).trim() == "active")
+}
+
+pub fn facts(interfaces: Vec<sr_linux::model::Interface>, is_root: bool) -> Facts {
+    let layout = sr_install::Layout::new(std::path::Path::new("/"));
+    Facts {
+        interfaces,
+        is_root,
+        service_installed: layout.unit.exists(),
+        service_active: service_active(),
+        config_found: sr_config::default_path().exists(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        os: std::env::consts::OS.into(),
+    }
+}
+
+/// Last lines of the service log; empty where `journalctl` is missing.
+pub fn log_tail(lines: usize) -> String {
+    Command::new("journalctl")
+        .args([
+            "-u",
+            "smart-routing",
+            "-n",
+            &lines.to_string(),
+            "--no-pager",
+            "-o",
+            "short",
+        ])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
+}

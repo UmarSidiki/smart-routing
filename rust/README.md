@@ -11,6 +11,7 @@ Cargo workspace. The scheduling logic is pure and tested without a network; the 
 | `sr-proxy` | Local SOCKS5 proxy: every new connection leaves through the link the scheduler picks. |
 | `sr-dl` | Multi-link ranged downloader. |
 | `sr-config` | TOML config shared by everything. |
+| `sr-diag` | Health checks and the masked support report (`sr doctor`, `sr report`). |
 | `sr-install` | Installer: binaries, systemd unit, config, desktop entry. |
 | `sr-cli` | The `sr` command. |
 | `sr-gui` | The `smart-routing-gui` window (egui). |

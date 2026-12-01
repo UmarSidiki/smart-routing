@@ -1,0 +1,15 @@
+[package]
+name = "sr-diag"
+version = "0.1.0"
+description = "Health checks and a shareable, redacted support report."
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sr-linux = { path = "../sr-linux" }
+sr-config = { path = "../sr-config" }
+sr-install = { path = "../sr-install" }
+
+[lints]
+workspace = true

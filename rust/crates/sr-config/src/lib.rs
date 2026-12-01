@@ -70,6 +70,10 @@ pub struct Config {
     pub proxy_listen: String,
     pub links: BTreeMap<String, LinkConfig>,
     pub proxies: Vec<ProxyConfig>,
+    /// The first-run welcome has been dismissed.
+    pub setup_done: bool,
+    /// Desktop notifications when a connection drops, returns or cools down.
+    pub notifications: bool,
 }
 
 impl Default for Config {
@@ -84,6 +88,8 @@ impl Default for Config {
             proxy_listen: "127.0.0.1:1080".into(),
             links: BTreeMap::new(),
             proxies: Vec::new(),
+            setup_done: false,
+            notifications: true,
         }
     }
 }

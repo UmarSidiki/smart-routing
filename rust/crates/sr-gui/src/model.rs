@@ -6,8 +6,12 @@ use eframe::egui;
 use sr_linux::model::Interface;
 
 use crate::backend::{Backend, Snapshot};
+use crate::events::Feed;
+use crate::jobs::{Health, Shared};
+use crate::notify;
 use crate::store::Store;
 use crate::view::mbit;
+use sr_dl::speedtest::Report;
 
 /// 2 s per sample, so this is about three minutes.
 const HISTORY: usize = 90;
@@ -35,15 +39,23 @@ pub struct Model {
     pub backend: Backend,
     pub store: Store,
     pub snapshot: Option<Snapshot>,
+    pub feed: Feed,
+    pub speed: Shared<Report>,
+    pub health: Shared<Health>,
+    pub ctx: egui::Context,
     history: HashMap<String, Series>,
 }
 
 impl Model {
     pub fn new(ctx: egui::Context) -> Self {
         Self {
-            backend: Backend::start(ctx),
+            backend: Backend::start(ctx.clone()),
             store: Store::load(),
             snapshot: None,
+            feed: Feed::default(),
+            speed: Shared::default(),
+            health: Shared::default(),
+            ctx,
             history: HashMap::new(),
         }
     }
@@ -68,6 +80,12 @@ impl Model {
                     .filter(|s| s.present)
                     .map(|s| s.name.as_str()),
             );
+            let at = chrono::Local::now().format("%H:%M:%S").to_string();
+            for e in self.feed.observe(&at, &snap.stats) {
+                if self.store.config.notifications {
+                    notify::send(&e);
+                }
+            }
             self.snapshot = Some(snap);
         }
     }

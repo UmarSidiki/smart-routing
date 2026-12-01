@@ -18,7 +18,9 @@ sr-config = { path = "../sr-config" }
 sr-platform = { path = "../sr-platform" }
 sr-dl = { path = "../sr-dl" }
 sr-proxy = { path = "../sr-proxy" }
+sr-diag = { path = "../sr-diag" }
 eframe = "0.38"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [lints]
 workspace = true

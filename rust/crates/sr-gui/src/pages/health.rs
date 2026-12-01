@@ -1,0 +1,108 @@
+use eframe::egui::{self, RichText, Ui};
+use sr_diag::Level;
+
+use super::title;
+use crate::icons;
+use crate::jobs::{self, Job};
+use crate::model::Model;
+use crate::theme;
+use crate::widgets::{card, muted, primary_button};
+
+#[derive(Default)]
+pub struct State {
+    started: bool,
+    saved: Option<Result<String, String>>,
+}
+
+pub fn show(ui: &mut Ui, m: &mut Model, st: &mut State) {
+    title(
+        ui,
+        "Health",
+        "Checks that everything is set up, with a fix for anything that is not.",
+    );
+    if !st.started {
+        st.started = true;
+        jobs::start_health(m.ctx.clone(), &m.health);
+    }
+    let job = jobs::get(&m.health);
+    ui.horizontal(|ui| {
+        let busy = matches!(job, Job::Running(_));
+        if ui
+            .add_enabled(
+                !busy,
+                egui::Button::new(format!("{}  Check again", icons::ARROW_CLOCKWISE)),
+            )
+            .clicked()
+        {
+            jobs::start_health(m.ctx.clone(), &m.health);
+        }
+        if busy {
+            ui.spinner();
+        }
+    });
+    let Job::Done(health) = job else {
+        return;
+    };
+    card(ui, |ui| {
+        for c in &health.checks {
+            let (icon, color) = match c.level {
+                Level::Ok => (icons::CHECK_CIRCLE, theme::GOOD),
+                Level::Warn => (icons::WARNING, theme::WARN),
+                Level::Fail => (icons::X_CIRCLE, theme::BAD),
+            };
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(icon).size(18.0).color(color));
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.label(
+                        RichText::new(c.name).font(egui::FontId::new(15.0, theme::semibold())),
+                    );
+                    ui.label(RichText::new(&c.detail).color(theme::MUTED));
+                    if !c.fix.is_empty() {
+                        ui.label(RichText::new(format!("Fix: {}", c.fix)).color(color));
+                    }
+                });
+            });
+            ui.add_space(4.0);
+        }
+    });
+    let report = sr_diag::report(&health.facts, &health.checks, &health.log);
+    card(ui, |ui| {
+        ui.label(RichText::new("Support report").font(egui::FontId::new(17.0, theme::semibold())));
+        muted(
+            ui,
+            "Checks, connections and the recent log. Addresses are masked, so it is safe to share.",
+        );
+        ui.horizontal(|ui| {
+            if ui
+                .add(primary_button(&format!("{}  Copy", icons::COPY)))
+                .clicked()
+            {
+                ui.ctx().copy_text(report.clone());
+                st.saved = Some(Ok("Copied to the clipboard.".into()));
+            }
+            if ui
+                .button(format!("{}  Save to a file", icons::FLOPPY_DISK))
+                .clicked()
+            {
+                st.saved = Some(save(&report));
+            }
+        });
+        match &st.saved {
+            Some(Ok(t)) => ui.colored_label(theme::GOOD, t),
+            Some(Err(t)) => ui.colored_label(theme::BAD, t),
+            None => ui.label(""),
+        };
+    });
+}
+
+fn save(report: &str) -> Result<String, String> {
+    let dir = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default();
+    let path = dir.join("smart-routing-report.txt");
+    std::fs::write(&path, report)
+        .map(|()| format!("Saved to {}", path.display()))
+        .map_err(|e| format!("Could not save: {e}"))
+}

@@ -25,6 +25,15 @@ pub fn is_candidate(name: &str) -> bool {
         || prefixed("ww", "opsx")
 }
 
+/// USB and Bluetooth tethering from a phone: Android `usb0`/`rndis0`, iPhone `ipheth0`, Bluetooth `bnep0`.
+/// Phones get the standby and cool-down handling; a USB Ethernet dongle (`enx…`) does not.
+pub fn looks_like_phone(name: &str) -> bool {
+    ["usb", "rndis", "ipheth", "bnep"].iter().any(|p| {
+        name.strip_prefix(p)
+            .is_some_and(|r| r.chars().next().is_some_and(|c| c.is_ascii_digit()))
+    })
+}
+
 /// The gateway of an adapter's own default route: lowest metric, ignoring multipath routes whose
 /// first `via` can belong to another adapter.
 pub fn pick_gateway(routes: &Value) -> Option<String> {
@@ -122,6 +131,16 @@ pub fn snapshot() -> Vec<Interface> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn phones_are_told_apart_from_dongles() {
+        for yes in ["usb0", "rndis0", "ipheth1", "bnep0"] {
+            assert!(looks_like_phone(yes), "{yes}");
+        }
+        for no in ["eth0", "enx0011", "wlan0", "usbnet", "docker0"] {
+            assert!(!looks_like_phone(no), "{no}");
+        }
+    }
 
     #[test]
     fn candidate_names_match_the_python_rules() {

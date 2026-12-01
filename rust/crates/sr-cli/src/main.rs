@@ -4,6 +4,8 @@
 //! `download URL [-o FILE] [--links a,b]`: fetch one file over several links at once.
 //! `daemon`: keep routes up to date on network changes and health results (root).
 
+mod diag;
+
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -36,12 +38,20 @@ fn main() -> ExitCode {
         Some("status") => status(),
         Some("set-share") => set_share(&args),
         Some("config") => show_config(),
+        Some("doctor") => diag::doctor(),
+        Some("report") => diag::report(),
+        Some("speedtest") => diag::speedtest(
+            args.iter()
+                .skip(1)
+                .find(|a| a.starts_with("http"))
+                .map(String::as_str),
+        ),
         Some("daemon") => match service::run_forever(&|m| eprintln!("smart-routing: {m}")) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => fail(&e),
         },
         _ => {
-            eprintln!("usage: sr <links|plan|apply [--dry-run]|download URL [-o FILE] [--links a,b]|proxy [--listen ADDR]|install|uninstall|status|set-share LINK N|config|daemon> [--json]");
+            eprintln!("usage: sr <links|plan|apply [--dry-run]|download URL [-o FILE] [--links a,b]|proxy [--listen ADDR]|install|uninstall|status|set-share LINK N|config|doctor|report|speedtest [URL]|daemon> [--json]");
             ExitCode::from(2)
         }
     }
