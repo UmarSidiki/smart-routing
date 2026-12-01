@@ -1,93 +1,64 @@
 # Installation
 
-## What you need
+## Requirements
 
-Smart Routing targets Linux with **systemd** and **NetworkManager**.
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| Rust 1.82+ (to build) | yes, from [rustup.rs](https://rustup.rs) | yes | yes |
+| `ip` (iproute2) | yes, the only runtime dependency | no | no |
+| systemd | for the background service | no | no |
+| root | `sr install`, `sr daemon`, `sr apply` only | no | no |
 
-| Needed | Why | Arch package | Debian / Ubuntu | Fedora |
-|---|---|---|---|---|
-| Python 3.10 or newer | the program | `python` | `python3` | `python3` |
-| PyQt6 | the window | `python-pyqt6` | `python3-pyqt6` | `python3-pyqt6` |
-| iproute2 (`ip`) | reads and sets routes | `iproute2` | `iproute2` | `iproute` |
-| NetworkManager | network changes, saved networks | `networkmanager` | `network-manager` | `NetworkManager` |
-| polkit (`pkexec`) | the password prompt | `polkit` | `policykit-1` | `polkit` |
-| systemd | the background service, `busctl` | `systemd` | `systemd` | `systemd` |
+On Linux the installer names the right package command if `ip` is missing: `sudo apt install iproute2`, `sudo dnf install iproute`, `sudo zypper install iproute2`, `doas apk add iproute2` or `sudo pacman -S iproute2`.
 
-Optional:
-
-| Optional | For | Arch package |
-|---|---|---|
-| `tun2socks` | using a proxy as a connection | `tun2socks-bin` (AUR) |
-| `iw` | showing Wi-Fi network names | `iw` |
-| `libnotify` | a desktop banner fallback in the proxy hook | `libnotify` |
-
-Only Arch and CachyOS have been tested on real hardware. Other distributions should work if the table above is satisfied. Please report what you find.
-
-## Option 1: Arch Linux and CachyOS (AUR package)
-
-The package is `smart-routing-git`. Until it is listed on the AUR, build it straight from this repository:
-
-```bash
-git clone https://github.com/UmarSidiki/smart-routing.git
-cd smart-routing/packaging/aur/smart-routing-git
-makepkg -si
-```
-
-Once it is listed: `yay -S smart-routing-git` (or `paru -S smart-routing-git`).
-
-This installs the program under `/usr`, a menu entry and an icon. Remove it with `sudo pacman -R smart-routing-git`.
-
-## Option 2: from source, for the current user
+## Linux
 
 ```bash
 git clone https://github.com/UmarSidiki/smart-routing.git
 cd smart-routing
-./scripts/install.sh            # add --no-open to skip opening the app
+./scripts/install.sh              # builds in release mode, copies sr and smart-routing-gui to ~/.local/bin
+sudo ~/.local/bin/sr install      # installs the background service
 ```
 
-The script:
+`sr install` places these files, then runs `systemctl daemon-reload` and `systemctl enable --now smart-routing.service`:
 
-- installs missing system packages on Arch (on other systems it tells you what to add),
-- makes a private Python environment in `~/.local/share/smart-routing/venv` (Arch does not allow `pip install --user` into the system Python),
-- adds `smart-routing` and `smart-routing-gui` to `~/.local/bin`, a menu entry and an icon,
-- opens the app.
+| File | What |
+|---|---|
+| `/usr/local/bin/sr`, `/usr/local/bin/smart-routing-gui` | the program |
+| `/etc/systemd/system/smart-routing.service` | the background service |
+| `/etc/smart-routing/config.toml` | default settings (never overwritten if it exists) |
+| `/usr/share/applications/smart-routing.desktop` | the menu entry |
 
-It is safe to run again.
+The window and `sr proxy`, `sr download`, `sr speedtest` work without the service and without root. The service is what applies kernel routes.
 
-## First run and Setup
+Check it: `systemctl status smart-routing`, then `sr doctor`.
 
-Open **Smart Routing**. On first launch the setup guide opens by itself. It asks one question about a proxy and then runs **Setup**, which asks for your password once.
-
-Setup installs, with a backup of anything it replaces:
-
-- a protected, root-owned copy of the program and a small helper, so that actions that need full permission never run code from your home folder (only for source installs; a package already lives in a root-owned place),
-- the background service (`smart-routing.service`) and the alert watcher,
-- the NetworkManager hook, the sysctl settings and the `smart-routing` command in `/usr/local/bin`,
-- if you use a proxy: the tunnel service and the proxy hook.
-
-It never overwrites your settings in `~/.config/tun2socks/`.
-
-Prefer the terminal?
+## macOS and Windows
 
 ```bash
-smart-routing check                   # what is missing
-smart-routing setup --dry-run         # preview, changes nothing
-smart-routing setup --install-deps    # do it (asks for your password)
-smart-routing verify                  # does the computer match the plan?
+cargo build --release --manifest-path rust/Cargo.toml
 ```
 
-## Updating
+Run `target/release/sr proxy` (or the window's Proxy page) and point apps at `127.0.0.1:1080`. There is no installer or service on these systems, and `sr install`, `sr daemon` and `sr apply` say they are Linux only. This code has not been run on real macOS or Windows machines yet.
 
-Install the new version the same way (`git pull` and `./scripts/install.sh`, or update the package). Then run **Setup** again, from Check and repair, so the protected copy matches. Check and repair tells you when it is out of date.
+## Settings
 
-## Removing
+The window and the service read the same TOML file. The first one that exists is used: `~/.config/smart-routing/config.toml` (or `%APPDATA%` on Windows), then `/etc/smart-routing/config.toml`. The window saves to your own file when the system file is not writable. Missing keys use defaults.
 
-- **In the app:** Advanced settings, Check and repair, **Remove Smart Routing from this computer**. It previews first, undoes Setup, and keeps your settings.
-- **From a terminal:** `smart-routing uninstall`, then for a source install `./scripts/uninstall.sh` (or `./scripts/uninstall.sh --all` to do both).
-- **AUR package:** `sudo pacman -R smart-routing-git`.
+## Update
 
-Your settings in `~/.config/tun2socks/` are always kept.
+```bash
+git pull
+./scripts/install.sh
+sudo ~/.local/bin/sr install      # replaces the program, keeps your config
+sudo systemctl restart smart-routing
+```
 
-## Developers
+## Remove
 
-See [CONTRIBUTING.md](../CONTRIBUTING.md). Running `./scripts/dev-run.sh` starts the app from the source folder and lets its password-protected buttons run your edits. Use it only on a machine you control.
+```bash
+sudo sr uninstall                 # removes the program, the unit and the menu entry; keeps /etc/smart-routing/config.toml
+./scripts/uninstall.sh            # removes the copies in ~/.local/bin
+```
+
+Delete `/etc/smart-routing/` and `~/.config/smart-routing/` by hand if you also want the settings gone. Routes return to normal when the service stops and the network reconnects.

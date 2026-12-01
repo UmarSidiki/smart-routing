@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Docs: every markdown file and GitHub template rewritten for the Rust app, with new screenshots. The Python-era docs and design notes stay on the `legacy` branch. `sr --version` added.
 - Rust rewrite in `rust/` (see `rust/README.md`): scheduler, daemon, SOCKS5 proxy, multi-link downloader, TOML config, installer and egui GUI.
 - Rust: phone proxy links. `[[proxies]]` in `config.toml` (SOCKS5 or HTTP, optional login) join the scheduler as phone links, with the 120 s probe and cool-down, and carry traffic through `sr proxy`.
 - Rust GUI redesigned: dark theme, sidebar with Home (status headline, live speed graphs, per-link cards with share and speed-cap controls), Proxy (start/stop the local proxy in the window, copy-paste setup, add phone proxies), Download (multi-link downloads with progress) and Settings. Config saves go to the user's own file when the system file is not writable.

@@ -1,43 +1,36 @@
 # Security
 
-## Privilege model
+## What runs with full permission
 
-- Status/read operations run as normal user.
-- Mutating system operations (setup, install assets, apply routes, service control, writing `/etc`) run as root via `pkexec` or explicit sudo.
-- The app does **not** capture, store, or transmit user passwords.
-- Root never runs code from a folder the user can edit. Setup installs a root-owned copy of the program in `/usr/lib/smart-routing/` and a helper at `/usr/libexec/smart-routing/helper`. A polkit policy (`org.smartrouting.manage`) names that helper, so the password prompt is clear and one approval covers several actions. The helper allows only a fixed list of commands.
-- `setup` is the one command that runs from the app's own folder, because it installs the copy. Run it only from software you trust. Distro packages install the code in a root-owned place already, so no extra copy is made.
-- The route script reads `~/.config/tun2socks/config.env` as plain data and checks every value. It never runs the file as code, and it ignores the file if it is a link.
-- Developers can set `SMART_ROUTING_ALLOW_TREE=1` to run the source folder as root. `scripts/dev-run.sh` does this. Never set it on a normal install.
+Only these commands need root, and only on Linux:
 
-## Safety controls
+| Command | Why |
+|---|---|
+| `sr daemon` (the `smart-routing.service` unit) | rewrites the default route |
+| `sr apply` | the same, once |
+| `sr install`, `sr uninstall` | place or remove files in `/usr/local/bin`, `/etc`, `/usr/share` |
 
-- **Idempotent setup**: rerunning setup should converge to desired state.
-- **Backups**: managed system files are backed up with timestamped `.bak.smart-routing.*` suffix before overwrite.
-- **Atomic writes**: config/resource files are written to temp files and moved into place.
-- **Input validation**: interface names, IP addresses, ports, and weights are validated before use.
-- **No account mutation**: no `passwd`, `chpasswd`, `usermod`, `faillock`, or account/password management commands.
+Everything else runs as you: the window, `sr proxy`, `sr download`, `sr speedtest`, `sr doctor`, `sr report`, `sr links`, `sr plan`.
 
-## Connection checks (privacy)
+## Rules
 
-The background service checks that each connection really reaches the internet. Every 15 seconds it opens a TCP connection to `1.1.1.1:443` and `8.8.8.8:443` over each connection. It sends no data, and it only needs one of them to answer. Those two operators can see your public address connect, as for any website visit.
+- **Config is data, never code.** `config.toml` is parsed as TOML with unknown keys ignored and bad values rejected with an error. Nothing in it is executed.
+- **No `unsafe`.** The workspace sets `unsafe_code = "forbid"`.
+- **One routing change at a time.** Route changes hold an exclusive lock and use `ip route replace`, so a failed change leaves the working route in place.
+- **Only the default route is touched.** Other routes and rules are left alone.
+- **No secrets in the app.** It stores no passwords. A phone proxy's login lives in your own `config.toml`; make it readable only by you (`chmod 600`).
+- **The proxy listens on `127.0.0.1` by default.** Do not bind it to a public address; it has no login of its own.
+- **Reports are masked.** `sr report` and Health → Copy replace IPv4, IPv6 and MAC addresses.
 
-- Turn it off with `HEALTH_CHECK="off"` in `~/.config/tun2socks/config.env`. Connections are then never paused.
-- Use other addresses with `HEALTH_TARGETS="address:port,address:port"`. Plain IPv4 addresses only, so a DNS problem is never mistaken for a connection problem.
-- The service is sandboxed by systemd: read-only system and home folders, only the network and read-settings capabilities, and no new privileges.
+## What leaves your computer
 
-## Preserved user data
+- A TCP connect (no data) to `1.1.1.1:443` and `8.8.8.8:443`, and the IPv6 equivalents, through each connection every 15 s (4 s while down) to check it is online.
+- The speed test downloads from `speed.cloudflare.com` when you press the button.
+- Nothing else. No telemetry, no accounts, no relay servers.
 
-The installer preserves existing user-managed files:
-- `~/.config/tun2socks/config.env`
-- `~/.config/tun2socks/whitelist.txt`
+## Known limits
 
-## Network behavior
+- The systemd unit does not yet use sandboxing options (`ProtectSystem`, `CapabilityBoundingSet`). Adding them is an open task in [CONTRIBUTING.md](../CONTRIBUTING.md).
+- Notifications on Linux and macOS call `notify-send` and `osascript` with the event text, which comes from interface names. Names are treated as plain text arguments, not shell input.
 
-- Adds/repairs only managed metric 10 default routes and the `PROXY_IP/32` metric 5 host route.
-- Does not disable NetworkManager.
-- Does not install firewall rules in v1.
-
-## Reporting
-
-For vulnerabilities, open a private report if hosted on GitHub/GitLab; otherwise file an issue with minimal sensitive detail.
+To report a security problem privately, see [SECURITY.md](../SECURITY.md).

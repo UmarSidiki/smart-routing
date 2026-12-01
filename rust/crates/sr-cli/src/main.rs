@@ -22,6 +22,10 @@ use sr_linux::plan;
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |f: &str| args.iter().any(|a| a == f);
+    if flag("--version") {
+        println!("sr {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     let json = flag("--json");
     match args
         .iter()

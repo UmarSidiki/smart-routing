@@ -1,150 +1,90 @@
 # Smart Routing: Glossary
 
-The words this project uses, and what each one means. Use these words in the app, the docs and the code. If a word is not here, add it before you use it.
+The words this project uses. Use them in the app, the docs and the code. If a word is not here, add it before you use it.
 
 ## Core idea
 
 **Smart Routing**
-A Linux app that lets one computer use several internet connections at once, so more total speed is available.
+An app that lets one computer use several internet connections at once, so more total speed is available.
 
 **Connection**
-Any way the computer reaches the internet: an Ethernet cable, Wi-Fi, a phone plugged in by USB, or the Proxy tunnel. The app's screens say "connection". The code says "uplink".
-_Avoid_: link, WAN, NIC, interface (in screens shown to normal users).
-
-**Uplink**
-A Connection that is working right now: it is up, has an address and has a gateway. Only uplinks share traffic.
-
-**Pool**
-The set of uplinks the computer is currently sharing traffic across.
-
-**Share (load balancing)**
-Spreading new internet activity across the Pool. Each new activity goes to one uplink. See Flow.
+Any way the computer reaches the internet: Ethernet, Wi-Fi, a phone tethered by USB, or a phone proxy. Screens say "connection". Code says **link** (a network interface) or **slot** (a scheduler entry, which can be a link or a proxy).
+_Avoid in screens_: link, WAN, NIC, interface.
 
 **Flow**
-One ongoing conversation with a server, such as one download or one web page load. A flow stays on one uplink for its whole life. This is why one big single download does not get faster, while many downloads at once do.
+One ongoing conversation with a server, such as one download or one page load. A flow stays on one connection for its whole life. This is why one big download in a browser does not get faster, while many downloads at once do.
 
-**Weight**
-A number that says how large a share of new flows an uplink gets. Weight 2 gets about twice as many new flows as weight 1. Weight 0 means switched off. The app's screens call this "Share".
+**Share (weight)**
+How large a part of new flows a connection gets. Share 2 gets about twice as many as share 1. Off (0) keeps a connection out. In code: weight.
 
-## Testing and control
+**Balance by measured speed (auto weights)**
+Weighting connections by what they actually carry instead of the shares you set.
 
-**Speed test**
-A short download over each Connection, then over all of them together. It shows megabits per second (Mbps) and how long the first reply takes. It uses a little data on every Connection it tests, including connections over a Proxy.
+## The pieces
 
-**Connection test**
-The same download, read as one word: Working, Slow, or No internet. A Connection can be plugged in and still have no internet.
+**Scheduler**
+The pure logic that picks the connection for each new flow: weighted least-busy, with health, speed caps, phone cool-down and game mode. It does no I/O.
 
-**Together speed**
-The speed when several downloads run at once over the whole Pool. It is often higher than one Connection alone, because each download is a separate Flow.
-
-**Live traffic ("Right now")**
-How fast each Connection is sending and receiving at this moment, updated every second. Not a test: it only reads what is already flowing.
-
-**Balance by speed**
-Setting every Share from the last Speed test in one step. The fastest Connection gets the largest Share (5×), slower ones get less, never below 1×.
-
-**Activity**
-The plain-English history of what Smart Routing did: which Connections it shared, when one dropped out, when the Proxy came or went. One line per change.
-
-**Switch (on or off)**
-A per-connection choice. Off keeps a Connection out of the Pool without unplugging it. It is stored as a Weight of 0.
-
-**Detection (automatic)**
-The app finding something by itself: which adapters are Connections, and which Proxy is in use. Anything it detects can be overridden by hand.
-
-**Proxy mode**
-How the app treats a Proxy. Automatic uses one if it is running. Manual uses only the values you typed. Off ignores it completely. Without a Proxy, the app still works.
-
-## The proxy setup
-
-**Proxy** (optional)
-A SOCKS proxy the computer sends traffic through. It can be a phone that shares its mobile data (over its Wi-Fi hotspot or a USB cable), another computer, or a server anywhere. The computer reaches it through the Proxy link. Nothing in the app requires one.
-_Avoid_: phone proxy, mobile proxy. A phone is one example of where a Proxy can be.
-
-**Proxy tunnel**
-The virtual connection the computer creates so its traffic can travel through the Proxy. Created by the tun2socks program. The default name is `tun0`.
-_Avoid_: phone tunnel.
-
-**Tunnel loop**
-A fault where the tunnel's own traffic is sent back into the tunnel, so nothing gets through. The app exists partly to prevent this.
-
-**Proxy pin**
-A special rule that always sends traffic meant for the Proxy over the Proxy link, never over the Proxy tunnel. It is what prevents a Tunnel loop.
-
-**Easy Proxy**
-An Android app that turns a phone into a Proxy. It is one example, and a phone's mobile data often only works through it.
-
-**IPv6 bypass**
-A fault where a site is reached over IPv6 on the Proxy link, skipping the Proxy tunnel, which only carries IPv4.
-
-**Multi-connection downloader**
-A download program (aria2c, qBittorrent, Motrix) that opens many Flows for one file. It is how one large file uses the whole Pool.
-
-**Proxy link**
-The real connection that reaches the Proxy: a Wi-Fi, a USB cable, or an Ethernet connection. While the Proxy tunnel is on, it carries the tunnel's traffic and is kept out of the Pool, because its own internet may not work without the Proxy.
-_Avoid_: hotspot Wi-Fi (a hotspot is only one kind).
-
-**Known proxy networks (whitelist)**
-The networks the person has chosen to trust as a Proxy: a Wi-Fi, or a cable connection. They are ticked from a list of the networks saved on the computer, or found by the "Find my proxy" scan. The app never adds one by itself. When the computer joins one, the tunnel can start by itself.
-
-## What the app does
+**Daemon (background service)**
+The Linux service (`sr daemon`, systemd unit `smart-routing.service`) that watches for network changes, probes each connection and applies the route. Screens say "background service".
 
 **Plan**
-What the app intends to do with the current connections: which ones join the Pool, which one is held out, and any warnings. A Plan can be viewed without changing anything.
+What the app intends to do with the current connections: which join the route, which are paused or off, and warnings. `sr plan` shows it without changing anything.
 
 **Apply**
-Make the computer follow the Plan right now. It rewrites the computer's routes.
+Make the computer follow the plan: rewrite the default route. Linux only, needs root.
 
-**Setup**
-The one-time install of the pieces that keep Smart Routing working: the Protected copy, the Background service, the network-change hook and the system settings. Safe to run again. Also used to repair.
+**Local proxy**
+A SOCKS5 and HTTP CONNECT server (`sr proxy`, default `127.0.0.1:1080`) that sends every new connection out through the connection the scheduler picks. It needs no root and is how bonding works on macOS and Windows. `/stats` on the same port returns live JSON.
 
-**Verify**
-A check that the computer's actual routes match the Plan.
+**Phone proxy**
+A SOCKS5 or HTTP proxy app on a phone, listed under `[[proxies]]` in the config. It is one more connection in the scheduler, used only through the local proxy, never in kernel routes. Not to be confused with a **phone link**: a USB or Bluetooth tether that appears as a network interface (`usb0`, `rndis0`, `ipheth0`, `bnep0`).
 
-**Smart Routing on/off (main switch)**
-The one switch for the whole app. Off means Smart Routing stops managing routes and the computer goes back to normal internet: one connection, chosen by Linux as usual. On means combine again. The choice stays after a reboot.
-_Avoid_: daemon. A Background service keeps things running, but the user never starts or stops it. The switch is the only thing the user turns on or off.
+**Phone cool-down**
+Resting a phone connection after long heavy use so the phone does not overheat.
 
-**Advanced settings**
-Everything that is not Home: Connection details, Settings, Check and repair, Activity. Opened from the menu at the top of Home, with a way straight back.
+**Game mode**
+Keeping each game's UDP traffic on one connection so its source address stays stable.
 
-**Setup guide (wizard)**
-The five short screens a new user goes through once: Welcome, Your system, Proxy, Install, Done. It asks one question at most and needs the password once.
+**Speed cap**
+A limit in Mbit/s for one connection (token bucket). 0 means none.
 
-**Health**
-The single answer shown on the home screen. One of:
-- **Working**: connections are being shared.
-- **Turned off**: you switched Smart Routing off. Normal internet is in use. Nothing is wrong.
-- **Not sharing**: you want sharing, but it is not happening. Something needs fixing.
-- **Needs attention**: sharing works, but something is off, such as a Proxy the app cannot reach.
-- **Not set up yet**: Setup has never run.
-_Avoid_: "Off" on its own. It hides whether you chose it or something broke.
+**Multi-link downloader**
+`sr download` and the Download page: one file fetched in ranged blocks over every connection at once, with hedging for slow blocks and retry with backoff.
 
-**Background service**
-A small program that runs by itself after Setup. It notices when a Connection comes or goes and keeps the Plan applied. It also checks that each Connection really reaches the internet. The app works without it, just less quickly and without those checks.
-_Avoid_: daemon (in screens).
+## Health and activity
+
+**Probe**
+A TCP connect to `1.1.1.1:443` or `8.8.8.8:443` (IPv6 equivalents too) made through one connection to check it really reaches the internet. Sends no data. Every 15 s while up, 4 s while down, 120 s for phone proxies.
 
 **Paused connection**
-A Connection that is up but has no internet, so it is held out of the Pool until it works again. It comes back by itself. A Paused connection is not a fault, so Health stays Working.
-_Avoid_: dead, failed, down.
+A connection that is up but failing probes, held out until it works again. It rejoins by itself. Not a fault of Smart Routing.
+_Avoid_: dead, failed.
 
-**Proxy event**
-Something that happened with the Proxy that the person may need to know: it connected, it did not answer, its network had no address, or it disconnected.
+**Health**
+The Health page and `sr doctor`: checks (connections, gateways, permissions, background service, settings file) each with a status and a fix.
+
+**Support report**
+`sr report` or Health → Copy. Checks, connection summary and recent log, with IPv4, IPv6 and MAC addresses masked.
+
+**Activity**
+The plain-words history of what changed while the app ran: a connection dropped, returned, appeared, vanished or cooled down. Also shown as desktop alerts if enabled.
 
 **Alert**
-A short desktop message about a Proxy event. The home screen always shows the same news for problems, so an Alert the desktop hides loses nothing.
-_Avoid_: notification (in screens), popup.
+A short desktop notification for an Activity event. Activity shows the same news, so an alert the desktop hides loses nothing.
 
-**Protected copy**
-The copy of the program that runs with full permission. Setup keeps it where nothing in the user's own folders can change it, so nothing the user's own programs write can ever run with full permission.
+## Interface
 
-**Managed route**
-The default internet route that Smart Routing owns. Anything else on the computer is left alone.
+**Appearance**
+Auto (follow the desktop), Light (paper white) or Dark (carbon with paper-white text).
+
+**Welcome card**
+The first-run card on Home. Dismissed with "Got it", stored as `setup_done` in the config.
 
 ## People
 
 **Everyday user**
-Someone who wants more speed from the connections they already have and does not know networking terms. The home screen is written for them.
+Someone who wants more speed from the connections they have and does not know networking terms. Home is written for them.
 
 **Power user**
-Someone who wants to set weights, edit the proxy settings, read logs and export diagnostics. These live under Advanced.
+Someone who edits `config.toml`, scripts `sr --json`, and reads logs and reports.

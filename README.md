@@ -1,143 +1,117 @@
 # Smart Routing
 
-**Use all your internet connections at once on Linux.**
+**Use all your internet connections at once.**
 
 [![CI](https://github.com/UmarSidiki/smart-routing/actions/workflows/ci.yml/badge.svg)](https://github.com/UmarSidiki/smart-routing/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Rust](https://img.shields.io/badge/rust-1.82%2B-orange)
 ![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey)
 
-Plug in Ethernet, join Wi-Fi, connect a phone by USB. Smart Routing spreads your internet activity across all of them. You get more total speed, and if one connection drops, the others keep going. No VPN, no account, no data cap, and your traffic never passes through anyone else's server.
+Plug in Ethernet, join Wi-Fi, tether a phone. Smart Routing spreads your internet activity across all of them. You get more total speed, and if one connection drops, the others keep going. No VPN, no account, no data cap, and your traffic never passes through anyone else's server.
 
-![Smart Routing home screen](docs/images/home.png)
+![Smart Routing home screen](docs/images/home-dark.png)
 
-> **The Rust rewrite in [`rust/`](rust/README.md) is the current version:** one binary, no Python, any Linux distro with `ip`, plus macOS and Windows via the proxy. The old Python app lives on the [`legacy`](../../tree/legacy) branch.
-
-## Who it is for
-
-- **You have more than one way online.** A cable and Wi-Fi. Your phone's data next to your home internet. A second Wi-Fi adapter. A proxy.
-- **You are not a networking person.** Home tells you in plain words whether it is working. You never have to read a routing table.
-- **You are a power user.** Everything is a plain command, with JSON output, shares, logs and a support report.
+> Smart Routing is written in Rust: one program, no Python, no runtime other than `ip` on Linux. The earlier Python version is kept on the [`legacy`](../../tree/legacy) branch, with its own docs.
 
 ## What you get
 
-- **One answer on the first screen:** "Working, sharing 2 connections", or what to do if not.
-- **Automatic.** Plug a connection in or pull it out, and the list updates by itself.
-- **A connection with no internet is paused,** so nothing is sent into the void, and it comes back by itself.
-- **Shares.** Give a faster connection a bigger share (1× to 5×), or press one button to set them from a speed test.
-- **A speed test** per connection and for all of them together.
-- **An optional proxy,** anywhere: a phone sharing its mobile data, another computer, or a server. It is never required.
-- **Desktop alerts** for proxy problems, and the same news on Home if you miss one.
-- **Safe by design:** a protected copy of the program runs with full permission, settings are read as checked data, every system file is backed up first, and one switch puts everything back to normal. See [Security](docs/security.md).
+- **One answer on the first screen:** "Using 2 connections", or what to do if not. Status is always an icon plus a word, never only a color.
+- **Automatic.** Plug a connection in or pull it out and the list updates by itself. USB and Bluetooth phones (`usb*`, `rndis*`, `ipheth*`, `bnep*`) are recognised as phones and get a cool-down so they do not overheat.
+- **A dead connection is paused,** so nothing is sent into the void, and it rejoins by itself.
+- **Shares and speed caps.** Give a faster connection a bigger share (1× to 5×, or off) and cap any connection in Mbit/s. Or let it weigh connections by measured speed.
+- **A speed test** per connection and for all of them together, with one button that sets shares from the result.
+- **A local proxy** (SOCKS5 and HTTP CONNECT on one port) that sends every new connection out through the link the scheduler picks. This is also how it works on macOS and Windows.
+- **A multi-link downloader** that fetches one file over every connection at once, so a single big download is faster too.
+- **Phone proxies.** A SOCKS5 or HTTP proxy app on a phone becomes one more link.
+- **Game mode,** which keeps one game's UDP traffic on one connection.
+- **Health and support report.** Checks with a fix for each, and a report with IP and MAC addresses masked.
+- **Alerts and Activity.** Desktop notifications when a connection drops, returns or cools down, and the same events listed in the app.
+- **Light and dark.** Paper-white light mode and carbon dark mode, or follow your desktop.
 
-## How it works, in one minute
+## How it works
 
-Linux can send traffic out through several connections at once, if you give it a route that lists them all. Smart Routing builds that route from the connections you have right now and keeps it up to date. Each new activity (a download, a web page, a video call) goes out through one of your connections, so many activities together use all of them.
+On Linux, the daemon builds one default route that lists all your working connections with their weights, and keeps it up to date as connections come and go. It checks every few seconds that each connection really reaches the internet. Each new activity (a download, a web page, a call) leaves through one connection, so many activities together use all of them.
 
-A background service watches for changes, checks that each connection really reaches the internet, and applies the route. It is a small Python program that talks to the kernel through standard Linux tools. There is no relay server and no traffic passes through anyone else.
+Windows and macOS have no weighted multipath routes. There, the local proxy does the bonding: apps that use it get each new connection spread over your links.
 
-**What to expect.** Smart Routing spreads many activities across your connections. It does not split one activity in two. Many downloads, several apps or a torrent use everything. One big download in a browser uses one connection, so it is not faster. For one big file, use a downloader that opens many connections, such as `aria2c -x 16 -s 16 "<url>"`, qBittorrent or Motrix. If a site answers 403 or 429, lower 16 to 4.
+**What to expect.** Kernel routing spreads many activities across your connections. It does not split one activity in two, so one browser download uses one connection. To speed up one big file, use `sr download`, which opens ranged requests over every link. Details are in [Architecture](docs/architecture.md).
 
 ## Install
 
-### Arch Linux and CachyOS (AUR)
-
-The package is `smart-routing-git`. The AUR listing is being prepared, so until it is live, build the same package straight from this repository:
-
-```bash
-git clone https://github.com/UmarSidiki/smart-routing.git
-cd smart-routing/packaging/aur/smart-routing-git
-makepkg -si
-```
-
-Once it is on the AUR, `yay -S smart-routing-git` (or `paru`) does the same. Then open **Smart Routing** from your menu. The setup guide opens by itself and asks for your password once.
-
-### From source (any distribution with systemd and NetworkManager)
-
-You need: Python 3.10+, PyQt6, `iproute2`, NetworkManager, `polkit` (for the password prompt) and systemd.
+You need [Rust](https://rustup.rs) 1.82 or newer and, on Linux, `ip` (iproute2). The installer tells you the right package command for apt, dnf, zypper, apk or pacman if `ip` is missing.
 
 ```bash
 git clone https://github.com/UmarSidiki/smart-routing.git
 cd smart-routing
-./scripts/install.sh        # builds the Rust app into ~/.local/bin (needs Rust: rustup.rs)
-sudo sr install             # Linux: start the routing service
+./scripts/install.sh        # builds, installs sr and smart-routing-gui into ~/.local/bin
+sudo ~/.local/bin/sr install   # Linux: places the program, enables the background service
 ```
 
-The script builds the Rust app and adds `sr` and `smart-routing-gui`. 
-
-### Flatpak
-
-Not available yet. A Flatpak cannot change your computer's routes from inside its sandbox, so it can only show the window. See [Packaging](docs/packaging.md) for the plan.
-
-More detail, and how to update or remove it, is in [Installation](docs/installation.md).
+Packages for AUR, `.deb`, `.rpm` and Flatpak are not available yet; see [Packaging](docs/packaging.md). More detail, update and removal are in [Installation](docs/installation.md).
 
 ## First use
 
-1. Open **Smart Routing**. The setup guide appears. Answer one question about a proxy ("Not sure" is fine) and press **Set up**.
-2. Type your password when the system asks. That is the only time.
-3. Home shows **Working**. To see it help, press **Test speed**.
+1. Open **Smart Routing** from your menu, or run `smart-routing-gui`. A welcome card lists three steps.
+2. Connect a second network. Home shows **Using 2 connections**.
+3. Open **Speed test**, press **Run speed test**, then **Set shares from this test**.
+4. For browsers and apps, open **Proxy**, press **Start**, and point them at `127.0.0.1:1080`.
 
 ![Settings](docs/images/settings.png)
 
-## Everyday use
-
-Home is the screen you need. The switch at the top turns Smart Routing on or off (off puts your computer back on normal internet). **Advanced settings** holds Connection details, Settings, Check and repair, and Activity.
-
-From a terminal:
+## From a terminal
 
 ```bash
-smart-routing status                  # what is happening now
-smart-routing status --json           # the same, for scripts
-smart-routing apply --dry-run         # preview, changes nothing
-smart-routing speedtest               # each connection, then all together
-smart-routing shares wlan0=3 eno1=1   # a bigger share for the faster one
-smart-routing switch enp3s0 off       # keep one connection out
-smart-routing off                     # back to normal internet (`smart-routing on` undoes it)
-smart-routing logs -n 100             # recent activity
-smart-routing report                  # a support summary for a bug report
+sr links                          # connections found
+sr status                         # what the scheduler sees (add --json for scripts)
+sr plan                           # the route it would apply
+sr apply --dry-run                # preview, changes nothing
+sr speedtest                      # each connection, then all together
+sr set-share wlan0 3              # bigger share for one link (0 turns it off)
+sr download URL [-o FILE] [--links a,b]   # one file over several links
+sr proxy [--listen ADDR]          # local SOCKS5 / HTTP CONNECT proxy, no root
+sr doctor                         # checks, with a fix for each problem
+sr report                         # support report, addresses masked
+sr config                         # print the settings in use
+sudo sr install / uninstall       # Linux service
 ```
 
-Run `smart-routing --help` for every command. The commands and their `--json` output are a stable surface that other tools can rely on.
+## Phone as an extra link
 
-## Using a proxy
+Run a SOCKS5 or HTTP proxy app on your phone (USB or Wi-Fi tethering), and add it to `config.toml`:
 
-You do not need one. A proxy is one more way to reach the internet, and it can be anywhere: a phone sharing its mobile data through a proxy app (for example Easy Proxy), another computer, or a server. `tun2socks` turns it into a tunnel, and Smart Routing adds that tunnel as one more connection and stops it from looping.
+```toml
+[[proxies]]
+name = "phone"
+kind = "socks5"              # or "http"
+addr = "192.168.42.129:1080" # IP:port
+user = "me"                  # optional
+pass = "secret"              # optional
+```
 
-- **A phone plugged in by USB, with its proxy running, next to your own Wi-Fi.** This works. Your Wi-Fi stays a normal connection. The cable only carries the proxy, so it stays out of the shared set and the phone's data is not counted twice.
-- **A phone's Wi-Fi hotspot.** Same rules.
-- **Starting the tunnel by itself.** In Settings, under **Proxy networks**, tick the networks where your proxy is, or press **Find my proxy** to check the networks you are connected to. Smart Routing never trusts a network by itself, because a stranger's network could run a proxy and see all your traffic.
-- **If the proxy stops answering,** the tunnel is paused by itself and comes back when it answers again.
-
-You need the `tun2socks` program for this (`yay -S tun2socks-bin` on Arch). The setup guide can install it.
+It is probed every 120 s, cools down when `phone_cooling` is on, takes part in shares and auto weights, and carries traffic through `sr proxy`. It is never added to kernel routes. The Proxy page in the app can add one without editing the file.
 
 ## If something is wrong
 
-- Press **Fix it** on Home, or open **Advanced settings, Check and repair**.
+- Open **Health** in the app, or run `sr doctor`. Each problem comes with the command that fixes it.
 - Read [Troubleshooting](docs/troubleshooting.md).
-- To report a bug, run `smart-routing report` and paste the result. It hides your Wi-Fi names, hardware addresses, public internet addresses and your user name.
+- To report a bug, run `sr report` and paste the result. It masks IPv4, IPv6 and MAC addresses.
 
 ## Privacy and safety
 
-- Nothing is sent anywhere except two kinds of connection you can see and change. The speed test downloads from `speed.cloudflare.com` (change it in Settings). The connection check opens a plain TCP connection to `1.1.1.1:443` and `8.8.8.8:443` every 15 seconds over each connection, and sends no data. Turn it off with `HEALTH_CHECK="off"` in `~/.config/tun2socks/config.env`.
-- It never stores your password. Anything that needs full permission asks through the system prompt (`pkexec`).
-- Every system file it replaces is backed up first, and setup is safe to run again.
-- **Remove everything** from Check and repair, or `smart-routing uninstall`. It keeps your own settings.
-
-More in [Security](docs/security.md). To report a security problem privately, see [SECURITY.md](SECURITY.md).
+- The only network traffic it creates itself: a TCP connection to `1.1.1.1:443` and `8.8.8.8:443` (and IPv6 equivalents) over each connection to check it is online, with no data sent, and the speed test, which downloads from `speed.cloudflare.com`.
+- No account, no telemetry, no relay server.
+- The Linux background service runs as root because it changes routes. The proxy, downloader and window need no root. See [Security](docs/security.md).
 
 ## Status
 
-Smart Routing is **beta software**: the core is well tested (unit tests, a GUI test run, and real-kernel tests in private network namespaces), but it is young. It targets **Linux with systemd and NetworkManager**. Alerts were checked on KDE Plasma and not yet on GNOME. IPv6 routing, `.deb` and `.rpm` packages, a Flatpak and translations are not done. A redesign of the screens (live picture, built-in guides, tips) is designed in [docs/design](docs/design/2026-12-01-ux-overhaul-design.md).
-
-Windows and macOS are not supported. They have no kernel feature like this, so the project would have to be built differently there.
+Beta. The scheduler, downloader, proxy, config and diagnostics are covered by unit and integration tests, and CI runs format, clippy and tests on Linux, macOS and Windows. The Linux route code has been run on real hardware. **The macOS and Windows code compiles but has not been run on a real Mac or Windows PC.** IPv6 balancing is automatic (only when every link has it).
 
 ## Contributing
 
-Contributions are welcome, from a typo to a feature. Start with [CONTRIBUTING.md](CONTRIBUTING.md). The words this project uses are in [CONTEXT.md](CONTEXT.md), and the rules for keeping it safe are in [AGENTS.md](AGENTS.md). By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
+Start with [CONTRIBUTING.md](CONTRIBUTING.md). The words this project uses are in [CONTEXT.md](CONTEXT.md), and the rules for keeping it safe are in [AGENTS.md](AGENTS.md). By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ```bash
-python3 -m venv --system-site-packages .venv && .venv/bin/pip install -e ".[gui,dev]"
-.venv/bin/python -m pytest
+./scripts/test.sh     # fmt, clippy -D warnings, tests
 ```
 
 ## Documentation
@@ -146,12 +120,13 @@ python3 -m venv --system-site-packages .venv && .venv/bin/pip install -e ".[gui,
 |---|---|
 | [Installation](docs/installation.md) | install, update, remove |
 | [Troubleshooting](docs/troubleshooting.md) | when something is wrong |
-| [Security](docs/security.md) | what runs with full permission, and why it is safe |
+| [Security](docs/security.md) | what runs with full permission, and why |
 | [Architecture](docs/architecture.md) | how the pieces fit |
 | [Requirements](docs/requirements.md) | what it must do, and what is done |
-| [Packaging](docs/packaging.md) | AUR, Flatpak and other distributions |
+| [Packaging](docs/packaging.md) | distribution packages |
+| [Rust workspace](rust/README.md) | crate map, build, config |
 | [Changelog](CHANGELOG.md) | what changed |
 
-## License
+## Credits and license
 
-MIT. See [LICENSE](LICENSE). Smart Routing uses [tun2socks](https://github.com/xjasonlyu/tun2socks) for the optional proxy tunnel, which is a separate project with its own license.
+MIT. See [LICENSE](LICENSE). The scheduler follows ideas from [net-merge](https://github.com/net-merge/net-merge) and the downloader from [plexo](https://github.com/anmolkapil/plexo). Fonts: [Inter](https://rsms.me/inter/) (OFL) and [Phosphor Icons](https://phosphoricons.com) (MIT), licenses in `rust/crates/sr-gui/assets/`.

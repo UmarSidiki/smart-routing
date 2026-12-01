@@ -2,9 +2,8 @@
 
 ## How I checked it
 
-- [ ] Tests pass, and I added tests for this change
-- [ ] `ruff check` and `shellcheck` are clean
-- [ ] I did not break a `smart-routing` command or its `--json` output
-- [ ] Nothing here makes root run code from a user-editable folder, or write to a home folder
+- [ ] `./scripts/test.sh` passes, and I added tests for this change
+- [ ] I did not break an `sr` command or its `--json` output
+- [ ] Nothing here makes anything but the daemon and installer need root
 - [ ] User-facing text is plain, and new words are in CONTEXT.md
 - [ ] I added a line to CHANGELOG.md

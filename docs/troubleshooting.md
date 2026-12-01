@@ -1,72 +1,48 @@
 # Troubleshooting
 
-## Check status
+Start with **Health** in the window, or `sr doctor`. Each warning comes with a fix. For a bug report, use `sr report` (addresses are masked).
+
+## "Only one connection is up"
+
+Smart Routing needs two working connections to combine. Connect Wi-Fi and Ethernet, tether a phone by USB, or add a phone proxy. `sr links` shows what it found; a connection needs an address and a gateway.
+
+## A connection shows "Paused"
+
+It is up but fails the online check (a TCP connect to `1.1.1.1:443` and `8.8.8.8:443`). It rejoins by itself when the check passes. If it should work, make sure a firewall or captive portal is not blocking those two addresses.
+
+## "Not running as root"
+
+Routes can only be changed by the background service. Run `sudo sr install` once. The proxy, downloads and speed test work without it.
+
+## "Background service: installed but stopped"
 
 ```bash
-smart-routing status
-smart-routing check
-smart-routing verify
-ip -4 route show default
-ip -4 route get <PROXY_IP>
+sudo systemctl restart smart-routing
+journalctl -u smart-routing -n 100 --no-pager
 ```
 
-## Logs
+## My browser download is not faster
 
-```bash
-smart-routing logs -n 120
-journalctl -t smart-multipath -n 100 --no-pager
-journalctl -t tun2socks-automator -n 100 --no-pager
-journalctl -u tun2socks.service -n 100 --no-pager
-```
+Kernel routing assigns a whole connection to one connection. Use the proxy (`sr proxy`, then point the browser at `127.0.0.1:1080`) for many connections, and `sr download URL` for one big file. If a site answers 403 or 429 to `sr download`, lower the number of links with `--links`.
 
-## tun2socks loops / no internet over a proxy
+## The proxy will not start
 
-Symptom: traffic loops or fails when a proxy (for example a phone hotspot) is active.
+"cannot listen on 127.0.0.1:1080" means something else uses the port. Change **Proxy address** in Settings (or `proxy_listen` in `config.toml`) or stop the other program.
 
-Checks:
-- `tun0` should be UP.
-- `ip route get $PROXY_IP` must go through the underlying physical interface (usually `wlan0`), not `tun0`.
-- `${PROXY_IP}/32` should exist at metric 5.
+## A phone proxy never goes online
 
-Fix:
-```bash
-sudo smart-routing apply
-sudo systemctl restart tun2socks.service
-```
+- The address must be `IP:port`, not a hostname, and reachable from the computer.
+- Restart `sr proxy` (or stop and start it in the window) after editing `[[proxies]]`.
+- Probes run every 120 s for phones, so give it a couple of minutes.
 
-## Only one uplink active
+## The window does not open (Linux)
 
-This is expected: Smart Routing installs a single metric 10 default route. Multipath nexthops appear only when 2+ uplinks are active.
+Run `smart-routing-gui` in a terminal and read the message. It needs a Wayland or X11 session. Over SSH there is no display; use the `sr` commands.
 
-## Single download not using all links
+## No desktop alerts
 
-Linux multipath nexthops distribute **flows/connections**, not packets. Use multi-connection downloads/apps to observe aggregate throughput.
+Linux uses `notify-send` (package `libnotify` or `libnotify-bin`); macOS uses `osascript`. Windows has no alerts yet. Activity shows the same events either way, and Settings has a switch for alerts.
 
-## Stale routes
+## Back to normal
 
-```bash
-sudo smart-routing apply
-ip -4 route show default
-```
-
-The controller clears managed metric 10 defaults before applying current plan.
-
-## "Smart Routing needs to install its system files first"
-
-Open Check and repair and choose Set up. Setup puts a protected copy of the program in `/usr/lib/smart-routing/`. After you update the app, Check and repair says the copy is out of date. Run Setup again to refresh it.
-
-## I did not see an alert
-
-Alerts are a bonus. Open Smart Routing: Home always shows a proxy problem in words. To check alerts, open Settings and press "Send a test alert". It tells you what it found: sent, hidden by Do Not Disturb, or no alert program running (some minimal desktops, such as a bare sway or i3 setup, need one like `mako`, `dunst` or `swaync`). Alerts start at your next login if Setup could not reach your session. Turn them off with "Show a desktop alert..." in Settings.
-
-## A connection is paused
-
-If a connection has no internet, the background service pauses it so no traffic is sent into the void. It comes back by itself after two good checks. See why with `smart-routing status --json` (`plan.unhealthy`) and `smart-routing logs`. To stop pausing, set `HEALTH_CHECK="off"` in `~/.config/tun2socks/config.env`. Check the service with `systemctl status smart-routing.service`.
-
-## pkexec/auth issues
-
-GUI/CLI privileged actions use `pkexec`. If polkit auth fails or is locked out, resolve the system auth issue first; Smart Routing does not store passwords and does not modify account passwords.
-
-## USB tether interface name changes
-
-Expected. The controller discovers `enp*`/`usb*` dynamically by live interface and gateway; no static interface name config is required.
+`sudo sr uninstall` removes the service. Or `sudo systemctl stop smart-routing` and reconnect the network to get the system's own default route back.

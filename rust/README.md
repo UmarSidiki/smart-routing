@@ -31,6 +31,9 @@ sr status                      # what the scheduler sees
 sr proxy                       # SOCKS5 on 127.0.0.1:1080, no root; set your browser to it
 sr download URL [--links a,b]  # one file over all links at once
 sr set-share wlan0 3           # 0 turns a link off
+sr speedtest                   # each link, then all together
+sr doctor                      # checks, with a fix for each
+sr report                      # support report, addresses masked
 sr config                      # print the config
 sudo sr uninstall              # removes the program, keeps /etc/smart-routing/config.toml
 ```
@@ -63,9 +66,11 @@ Status: the macOS and Windows code compiles (`cargo check --target x86_64-apple-
 ## Check
 
 ```sh
-cargo fmt --all --check && cargo clippy --all-targets && cargo test
+cd .. && ./scripts/test.sh     # fmt, clippy -D warnings, tests
 ```
 
 ## The window
 
-`smart-routing-gui` has four pages: **Home** (status in plain words, live speed graphs, a card per connection with share and speed cap), **Proxy** (start or stop the local proxy, copy the settings, add phone proxies), **Download** (one file over all links, with progress) and **Settings**. It edits the same `config.toml` the service reads; run `./scripts/dev-run.sh` to open it from the source tree.
+`smart-routing-gui` has seven pages: **Home** (status in plain words, live graphs, a card per connection with share Off/1×–5× and speed cap, a welcome card on first run), **Proxy** (start or stop the local proxy, copy the settings, add phone proxies), **Download** (one file over all links), **Speed test** (each link, then all together, then set shares from the result), **Health** (checks with fixes, copy or save a masked support report), **Activity** (what changed, plus the service log on Linux) and **Settings** (switches, IPv6, appearance Auto/Light/Dark, proxy address). It edits the same `config.toml` the service reads.
+
+`smart-routing-gui --page health` opens a page directly (names: home, proxy, download, speed-test, health, activity, settings). `./scripts/dev-run.sh` opens it from the source tree.
