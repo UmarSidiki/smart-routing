@@ -3,6 +3,7 @@
 //! picks, so one connection still uses one link. Linux only for now; other platforms keep the
 //! local proxy.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use sr_core::scheduler::Scheduler;
@@ -15,12 +16,26 @@ pub const ADDRESS4: &str = "198.18.0.1";
 pub const ADDRESS6: &str = "fd73:726f:7574::1";
 pub const MTU: u16 = 9000;
 
+/// The app behind a flow and the connections its rule allows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AppChoice {
+    pub id: String,
+    pub name: String,
+    /// Adapter or proxy names; empty means every connection.
+    pub allowed: Vec<String>,
+    pub backup: Option<String>,
+    pub limit_mbit: f64,
+}
+
 pub struct Options {
     pub scheduler: Arc<std::sync::Mutex<Scheduler>>,
     pub dialer: Arc<dyn Dialer>,
     /// The OS index of an adapter, needed to pin UDP sockets to a link.
     #[allow(clippy::type_complexity)]
     pub index_of: Arc<dyn Fn(&str) -> Option<u32> + Send + Sync>,
+    /// Which app owns a flow, and what its rule allows.
+    #[allow(clippy::type_complexity)]
+    pub rule_for: Arc<dyn Fn(u16, SocketAddr) -> Option<AppChoice> + Send + Sync>,
     pub log: Arc<dyn Fn(&str) + Send + Sync>,
 }
 

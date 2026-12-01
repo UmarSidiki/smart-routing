@@ -75,16 +75,29 @@ impl ProxyKind {
     }
 }
 
+pub const DEFAULT_PROXY_PORT: u16 = 1080;
+
 /// An upstream proxy (usually a phone sharing its data) that is used as one more link.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProxyConfig {
     pub name: String,
     #[serde(default)]
     pub kind: ProxyKind,
-    /// IP and port, e.g. `192.168.42.129:1080`.
-    pub addr: std::net::SocketAddr,
+    /// Networks you trust to have the phone's proxy at their gateway. The address is looked up
+    /// each round, because a hotspot's subnet changes.
+    #[serde(default)]
+    pub networks: Vec<String>,
+    #[serde(default = "default_proxy_port")]
+    pub port: u16,
+    /// A fixed address; older files have only this. Without it the gateway of `networks` is used.
+    #[serde(default)]
+    pub addr: Option<std::net::SocketAddr>,
     pub user: Option<String>,
     pub pass: Option<String>,
+}
+
+fn default_proxy_port() -> u16 {
+    DEFAULT_PROXY_PORT
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -126,6 +139,19 @@ impl LinkConfig {
     }
 }
 
+/// Which connections one app may use, with an optional backup and speed cap.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppRule {
+    /// The app id from its systemd scope, or its executable name.
+    pub id: String,
+    /// Connection keys (networks or adapters); empty means every connection.
+    pub connections: Vec<String>,
+    pub backup: Option<String>,
+    /// Speed cap for this app in Mbit/s; 0 means none.
+    pub limit_mbit: f64,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Appearance {
@@ -153,6 +179,7 @@ pub struct Config {
     pub mode: SharingMode,
     pub links: BTreeMap<String, LinkConfig>,
     pub proxies: Vec<ProxyConfig>,
+    pub apps: Vec<AppRule>,
     /// The first-run welcome has been dismissed.
     pub setup_done: bool,
     /// Desktop notifications when a connection drops, returns or cools down.
@@ -174,6 +201,7 @@ impl Default for Config {
             mode: SharingMode::default(),
             links: BTreeMap::new(),
             proxies: Vec::new(),
+            apps: Vec::new(),
             setup_done: false,
             notifications: true,
             appearance: Appearance::Auto,
@@ -256,6 +284,10 @@ impl Config {
 
     pub fn enabled_for(&self, key: Option<&str>, adapter: &str) -> bool {
         self.link_for(key, adapter).is_none_or(LinkConfig::in_use)
+    }
+
+    pub fn app_rule(&self, id: &str) -> Option<&AppRule> {
+        self.apps.iter().find(|r| r.id == id)
     }
 
     /// Switch a connection on or off. Switching on a connection whose share was 0 (the older way

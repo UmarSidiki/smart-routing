@@ -376,7 +376,9 @@ mod tests {
         config.proxies.push(sr_config::ProxyConfig {
             name: "phone".into(),
             kind: sr_config::ProxyKind::Socks5,
-            addr: "10.0.0.2:1080".parse().unwrap(),
+            networks: Vec::new(),
+            port: 1080,
+            addr: Some("10.0.0.2:1080".parse().unwrap()),
             user: None,
             pass: Some("secret".into()),
         });

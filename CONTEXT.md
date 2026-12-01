@@ -68,7 +68,17 @@ Make the computer follow the plan: rewrite the default route. Linux only, needs 
 A SOCKS5 and HTTP CONNECT server (`sr proxy`, default `127.0.0.1:1080`) that sends every new connection out through the connection the scheduler picks. It needs no root and is how bonding works on macOS and Windows. `/stats` on the same port returns live JSON.
 
 **Phone proxy**
-A SOCKS5 or HTTP proxy app on a phone, listed under `[[proxies]]` in the config. It is one more connection in the scheduler, used only through the local proxy, never in kernel routes. Not to be confused with a **phone link**: a USB or Bluetooth tether that appears as a network interface (`usb0`, `rndis0`, `ipheth0`, `bnep0`).
+A SOCKS5 or HTTP proxy app on a phone, listed under `[[proxies]]` in the config. It is one more connection in the scheduler: in VPN mode it carries every app's TCP, in route mode it gets its own small adapter. Not to be confused with a **phone link**: a USB or Bluetooth tether that appears as a network interface (`usb0`, `rndis0`, `ipheth0`, `bnep0`).
+
+**Proxy network**
+A network you trust to have your phone's proxy at its gateway. Joining it turns the phone proxy on when it answers; leaving it turns it off. While the phone proxy is in use, that network only carries traffic to the proxy.
+_Avoid_: whitelist.
+
+**App rule**
+Which connections one app may use, an optional backup connection and an optional speed cap. Apps without a rule use every connection.
+
+**Backup connection**
+Used by an app only when its chosen connections are all down.
 
 **Phone cool-down**
 Resting a phone connection after long heavy use so the phone does not overheat.

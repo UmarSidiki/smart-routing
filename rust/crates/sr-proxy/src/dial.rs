@@ -12,6 +12,31 @@ use crate::upstream::{self, Upstream};
 pub trait Dialer: Send + Sync {
     fn resolve(&self, host: &str, port: u16) -> io::Result<Vec<SocketAddr>>;
     fn dial(&self, link: &str, addr: SocketAddr, timeout: Duration) -> io::Result<TcpStream>;
+
+    /// True when the link is an upstream proxy. Its `dial_host` can resolve names itself, which
+    /// keeps a phone's mobile DNS working for a browser behind the local proxy.
+    fn is_upstream(&self, _link: &str) -> bool {
+        false
+    }
+
+    fn has_upstream(&self) -> bool {
+        false
+    }
+
+    /// Dial a name. The default resolves it here; an upstream link passes it on instead.
+    fn dial_host(
+        &self,
+        link: &str,
+        host: &str,
+        port: u16,
+        timeout: Duration,
+    ) -> io::Result<TcpStream> {
+        let addr = (host, port)
+            .to_socket_addrs()?
+            .next()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no address"))?;
+        self.dial(link, addr, timeout)
+    }
 }
 
 /// The upstream proxies by name. Shared with the engine, which refreshes it every round, so a
@@ -58,6 +83,46 @@ impl Dialer for PlatformDialer {
         match up {
             Some(up) => upstream::connect(&up, addr, timeout),
             None => self.pinned.dial(link, addr, timeout),
+        }
+    }
+
+    fn is_upstream(&self, link: &str) -> bool {
+        self.upstreams
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(link)
+    }
+
+    fn has_upstream(&self) -> bool {
+        !self
+            .upstreams
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+    }
+
+    fn dial_host(
+        &self,
+        link: &str,
+        host: &str,
+        port: u16,
+        timeout: Duration,
+    ) -> io::Result<TcpStream> {
+        let up = self
+            .upstreams
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(link)
+            .cloned();
+        match up {
+            Some(up) => upstream::connect_host(&up, host, port, timeout),
+            None => {
+                let addr = (host, port)
+                    .to_socket_addrs()?
+                    .next()
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no address"))?;
+                self.pinned.dial(link, addr, timeout)
+            }
         }
     }
 }

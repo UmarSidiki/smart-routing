@@ -63,11 +63,13 @@ pub fn load_weights(config: &Config) -> HashMap<String, u32> {
     shares
 }
 
-/// Shares per adapter, looked up by the network it is on before its adapter name.
+/// Shares per adapter, looked up by the network it is on before its adapter name. An adapter
+/// kept for a phone proxy carries only traffic to the proxy, so its share is 0.
 pub fn weights_for(
     config: &Config,
     links: &[Interface],
     identity: &Identity,
+    excluded: &HashSet<String>,
 ) -> HashMap<String, u32> {
     let mut shares = fs::read_to_string(WEIGHTS_FILE)
         .map(|t| weights::parse(&t))
@@ -76,13 +78,90 @@ pub fn weights_for(
         let key = identity.key(&link.name);
         shares.insert(
             link.name.clone(),
-            config.share_for(key.as_deref(), &link.name),
+            if excluded.contains(&link.name) {
+                0
+            } else {
+                config.share_for(key.as_deref(), &link.name)
+            },
         );
     }
     for proxy in &config.proxies {
         shares.insert(proxy.name.clone(), config.share_for(None, &proxy.name));
     }
     shares
+}
+
+/// Give each configured proxy an address for this round: a fixed one, or the gateway of a
+/// network the person trusts. The adapter that hosts a phone proxy is kept for it alone.
+pub fn resolve_proxies(
+    config: &Config,
+    links: &[Interface],
+    identity: &Identity,
+    pinned: &sr_platform::Pinned,
+) -> (Vec<sr_config::ProxyConfig>, HashSet<String>, Vec<String>) {
+    let mut resolved = Vec::new();
+    let mut excluded = HashSet::new();
+    let mut notes = Vec::new();
+    for proxy in &config.proxies {
+        let adapter = links.iter().find(|i| {
+            i.candidate
+                && i.is_up()
+                && proxy
+                    .networks
+                    .iter()
+                    .any(|n| identity.key(&i.name).as_deref() == Some(n.as_str()) || i.name == *n)
+        });
+        let addr = match proxy.addr {
+            Some(addr) => Some(addr),
+            None => {
+                let Some(link) = adapter else {
+                    notes.push(format!(
+                        "{}: join one of its networks to use this phone proxy.",
+                        proxy.name
+                    ));
+                    continue;
+                };
+                let Some(gateway) = link.gateway.as_deref().and_then(|g| g.parse().ok()) else {
+                    notes.push(format!(
+                        "{}: the network it trusts has no gateway to look for the proxy at.",
+                        proxy.name
+                    ));
+                    continue;
+                };
+                let addr = std::net::SocketAddr::new(gateway, proxy.port);
+                if pinned
+                    .dial(&link.name, addr, std::time::Duration::from_secs(2))
+                    .is_err()
+                {
+                    let network = identity
+                        .key(&link.name)
+                        .unwrap_or_else(|| link.name.clone());
+                    notes.push(format!(
+                        "You joined {network}, but {} did not answer at {addr}. Check that the proxy is running.",
+                        proxy.name
+                    ));
+                    continue;
+                }
+                Some(addr)
+            }
+        };
+        if let (Some(link), false) = (adapter, proxy.networks.is_empty()) {
+            excluded.insert(link.name.clone());
+            notes.push(format!(
+                "{} is kept for the phone proxy {}.",
+                link.name, proxy.name
+            ));
+        }
+        let mut one = proxy.clone();
+        one.addr = addr;
+        resolved.push(one);
+    }
+    (resolved, excluded, notes)
+}
+
+/// Upstream proxies in the form the proxy and health probes use.
+pub fn upstreams_of(proxies: &[sr_config::ProxyConfig]) -> Vec<sr_proxy::upstream::Upstream> {
+    proxies.iter().map(Into::into).collect()
 }
 
 /// Caps per adapter, also looked up by network first.
@@ -101,11 +180,6 @@ pub fn caps_for(config: &Config, links: &[Interface], identity: &Identity) -> Ha
         add(&proxy.name, None);
     }
     caps
-}
-
-/// The config's upstream proxies in the form the proxy and the health probes use.
-pub fn upstreams(config: &Config) -> Vec<sr_proxy::upstream::Upstream> {
-    config.proxies.iter().map(Into::into).collect()
 }
 
 fn blocked_links(
@@ -150,13 +224,14 @@ pub fn run_once(
     let identity = identity::snapshot();
     let pinned = Arc::clone(&engine.pinned);
     let links = pinned.platform().interfaces()?;
+    let (proxies, excluded, notes) = resolve_proxies(&config, &links, &identity, &pinned);
     let caps = caps_for(&config, &links, &identity);
-    engine.configure(&config, &caps);
+    engine.configure(&config, &caps, &proxies);
     engine.blocked = usage.map_or_else(HashSet::new, |u| {
         blocked_links(&config, &links, &identity, u, unix_now())
     });
-    let shares = weights_for(&config, &links, &identity);
-    let upstreams = upstreams(&config);
+    let shares = weights_for(&config, &links, &identity, &excluded);
+    let upstreams = upstreams_of(&proxies);
     let mut round = engine.step(&links, &shares, true, &|link, family| match upstreams
         .iter()
         .find(|u| u.name == link)
@@ -165,6 +240,7 @@ pub fn run_once(
         None => probe::link_has_internet(&pinned, link, family),
     });
     round.identity = identity;
+    round.plan.warnings.extend(notes);
     if apply_now && round.changed {
         if Path::new(DISABLED_FLAG).exists() {
             return Ok(round);
@@ -241,10 +317,44 @@ fn start_vpn(engine: &Engine) -> Result<sr_vpn::Handle, String> {
     ));
     let index_pinned = Arc::clone(&pinned);
     let index_of = Arc::new(move |name: &str| index_pinned.platform().interface_index(name));
+    let rule_pinned = Arc::clone(&pinned);
+    let rule_for = Arc::new(move |port: u16, remote: std::net::SocketAddr| {
+        let config = Config::load(Path::new(sr_config::SYSTEM_PATH)).ok()?;
+        if config.apps.is_empty() {
+            return None;
+        }
+        let app = sr_apps::lookup(port, remote)?;
+        let rule = config
+            .apps
+            .iter()
+            .find(|r| r.id == app.id || r.id == app.name)?;
+        let identity = identity::snapshot();
+        let links = rule_pinned.platform().interfaces().ok()?;
+        let allowed = rule
+            .connections
+            .iter()
+            .filter_map(|key| {
+                links
+                    .iter()
+                    .find(|i| {
+                        identity.key(&i.name).as_deref() == Some(key.as_str()) || i.name == *key
+                    })
+                    .map(|i| i.name.clone())
+            })
+            .collect();
+        Some(sr_vpn::AppChoice {
+            id: app.id,
+            name: app.name,
+            allowed,
+            backup: rule.backup.clone(),
+            limit_mbit: rule.limit_mbit,
+        })
+    });
     sr_vpn::start(sr_vpn::Options {
         scheduler: Arc::clone(&engine.scheduler),
         dialer,
         index_of,
+        rule_for,
         log: Arc::new(|m: &str| eprintln!("smart-routing: {m}")),
     })
 }

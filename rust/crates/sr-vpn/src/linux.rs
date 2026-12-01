@@ -14,7 +14,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream as TokioTcp;
 use tun_rs::DeviceBuilder;
 
-use crate::Options;
+use crate::{AppChoice, Options};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 const UDP_IDLE: Duration = Duration::from_secs(60);
@@ -309,8 +309,19 @@ async fn monitor(options: Arc<Options>, stop: Arc<AtomicBool>) {
     }
 }
 
-async fn pace(scheduler: &Arc<Mutex<Scheduler>>, link: &str, dir: Direction, bytes: usize) {
-    let wait = lock(scheduler).limits.reserve(link, dir, bytes);
+async fn pace(
+    scheduler: &Arc<Mutex<Scheduler>>,
+    link: &str,
+    app: Option<&AppChoice>,
+    dir: Direction,
+    bytes: usize,
+) {
+    let wait = {
+        let mut sched = lock(scheduler);
+        let link_wait = sched.limits.reserve(link, dir, bytes);
+        let app_wait = app.map_or(0.0, |a| sched.limits.reserve_app(&a.id, dir, bytes));
+        link_wait.max(app_wait)
+    };
     if wait > 0.0 {
         tokio::time::sleep(Duration::from_secs_f64(wait)).await;
     }
@@ -329,15 +340,26 @@ async fn dial(
     options: &Arc<Options>,
     remote: SocketAddr,
     app_port: u16,
+    rule: Option<&AppChoice>,
 ) -> Option<(Lease, String, std::net::TcpStream)> {
     let family = if remote.is_ipv4() {
         Family::V4
     } else {
         Family::V6
     };
+    let allowed: Option<std::collections::HashSet<String>> = rule
+        .filter(|r| !r.allowed.is_empty())
+        .map(|r| r.allowed.iter().cloned().collect());
+    let backup = rule.and_then(|r| r.backup.as_deref());
     let mut skip = Vec::new();
     loop {
-        let lease = lock(&options.scheduler).acquire(family, &skip, Some(app_port))?;
+        let lease = lock(&options.scheduler).acquire_app(
+            family,
+            &skip,
+            Some(app_port),
+            allowed.as_ref(),
+            backup,
+        )?;
         let Some(link) = lock(&options.scheduler).slot_name(lease.slot) else {
             release(&options.scheduler, lease);
             return None;
@@ -378,7 +400,15 @@ async fn dial(
 async fn tcp_flow(mut tcp: IpStackTcpStream, options: Arc<Options>, _stop: Arc<AtomicBool>) {
     let remote = tcp.peer_addr();
     let app_port = tcp.local_addr().port();
-    let Some((lease, link, stream)) = dial(&options, remote, app_port).await else {
+    let rule = (options.rule_for)(app_port, remote);
+    let Some((lease, link, stream)) = dial(&options, remote, app_port, rule.as_ref()).await else {
+        if let Some(rule) = &rule {
+            (options.log)(&format!(
+                "{} is set to use only {}, which is offline",
+                rule.name,
+                rule.allowed.join(", ")
+            ));
+        }
         return;
     };
     if stream.set_nonblocking(true).is_err() {
@@ -399,7 +429,7 @@ async fn tcp_flow(mut tcp: IpStackTcpStream, options: Arc<Options>, _stop: Arc<A
                 match read {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
-                        pace(&options.scheduler, &link, Direction::Up, n).await;
+                        pace(&options.scheduler, &link, rule.as_ref(), Direction::Up, n).await;
                         if net_wr.write_all(&up[..n]).await.is_err() {
                             break;
                         }
@@ -411,7 +441,7 @@ async fn tcp_flow(mut tcp: IpStackTcpStream, options: Arc<Options>, _stop: Arc<A
                 match read {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
-                        pace(&options.scheduler, &link, Direction::Down, n).await;
+                        pace(&options.scheduler, &link, rule.as_ref(), Direction::Down, n).await;
                         if app_wr.write_all(&down[..n]).await.is_err() {
                             break;
                         }
@@ -458,7 +488,15 @@ async fn udp_flow(mut udp: IpStackUdpStream, options: Arc<Options>, _stop: Arc<A
     } else {
         Family::V6
     };
-    let Some(lease) = lock(&options.scheduler).acquire(family, &[], Some(app_port)) else {
+    let rule = (options.rule_for)(app_port, remote);
+    let allowed: Option<std::collections::HashSet<String>> = rule
+        .as_ref()
+        .filter(|r| !r.allowed.is_empty())
+        .map(|r| r.allowed.iter().cloned().collect());
+    let backup = rule.as_ref().and_then(|r| r.backup.as_deref());
+    let Some(lease) =
+        lock(&options.scheduler).acquire_app(family, &[], Some(app_port), allowed.as_ref(), backup)
+    else {
         return;
     };
     let Some(link) = lock(&options.scheduler).slot_name(lease.slot) else {
@@ -492,7 +530,7 @@ async fn udp_flow(mut udp: IpStackUdpStream, options: Arc<Options>, _stop: Arc<A
                 match read {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
-                        pace(&options.scheduler, &link, Direction::Up, n).await;
+                        pace(&options.scheduler, &link, rule.as_ref(), Direction::Up, n).await;
                         if socket.send(&up[..n]).await.is_err() {
                             break;
                         }
@@ -505,7 +543,7 @@ async fn udp_flow(mut udp: IpStackUdpStream, options: Arc<Options>, _stop: Arc<A
                 match read {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
-                        pace(&options.scheduler, &link, Direction::Down, n).await;
+                        pace(&options.scheduler, &link, rule.as_ref(), Direction::Down, n).await;
                         if udp.write_all(&down[..n]).await.is_err() {
                             break;
                         }

@@ -169,28 +169,41 @@ impl Engine {
         }
     }
 
-    /// Push the config's settings and speed caps into the shared scheduler.
-    pub fn configure(&mut self, config: &sr_config::Config, caps: &HashMap<String, f64>) {
-        set_upstreams(&self.upstreams, config.proxies.iter().map(Into::into));
-        self.proxies = config
-            .proxies
+    /// Push the config's settings, speed caps and resolved proxies into the shared scheduler.
+    pub fn configure(
+        &mut self,
+        config: &sr_config::Config,
+        caps: &HashMap<String, f64>,
+        proxies: &[sr_config::ProxyConfig],
+    ) {
+        set_upstreams(&self.upstreams, proxies.iter().map(Into::into));
+        self.proxies = proxies
             .iter()
-            .map(|p| NicSpec {
-                name: p.name.clone(),
-                index: 0,
-                ip4: Some(p.addr.ip()).filter(IpAddr::is_ipv4),
-                ip6: None,
-                weight: 1.0,
-                phone: true,
-                usable: true,
+            .filter_map(|p| {
+                Some(NicSpec {
+                    name: p.name.clone(),
+                    index: 0,
+                    ip4: Some(p.addr?.ip()).filter(IpAddr::is_ipv4),
+                    ip6: None,
+                    weight: 1.0,
+                    phone: true,
+                    usable: true,
+                })
             })
             .collect();
         let settings = config.settings();
         self.v6 = settings.v6;
         self.mode = config.mode;
+        let app_caps: HashMap<String, f64> = config
+            .apps
+            .iter()
+            .filter(|r| r.limit_mbit > 0.0)
+            .map(|r| (r.id.clone(), r.limit_mbit))
+            .collect();
         let mut sched = lock(&self.scheduler);
         sched.settings = settings;
         sched.limits.set_all(caps);
+        sched.limits.set_apps(&app_caps);
     }
 
     /// Advance speed measurements by `dt` seconds using each link's kernel byte counters.
@@ -254,7 +267,7 @@ mod tests {
             "mode = \"route\"\n[[proxies]]\nname = \"phone\"\naddr = \"192.168.42.129:1080\"\n",
         )
         .unwrap();
-        e.configure(&cfg, &HashMap::new());
+        e.configure(&cfg, &HashMap::new(), &cfg.proxies);
         let ls = [link("eno1", "1.1.1.1")];
         let r = e.step(&ls, &HashMap::new(), true, &|_, _| true);
         assert_eq!(r.plan.uplinks.len(), 1);

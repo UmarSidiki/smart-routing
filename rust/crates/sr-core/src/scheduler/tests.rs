@@ -338,6 +338,53 @@ fn capped_link_peak_is_clamped() {
 }
 
 #[test]
+fn an_app_rule_limits_its_connections_and_uses_the_backup_when_they_are_down() {
+    let (mut s, _) = setup(
+        static_settings(),
+        &[nic("wifi", 1, false), nic("phone", 2, true)],
+    );
+    let wifi = s.slot_id("wifi").unwrap();
+    let phone = s.slot_id("phone").unwrap();
+    let only_wifi: HashSet<String> = ["wifi".to_owned()].into();
+    for _ in 0..6 {
+        assert_eq!(
+            s.acquire_app(Family::V4, &[], None, Some(&only_wifi), Some("phone"))
+                .unwrap()
+                .slot,
+            wifi
+        );
+    }
+    let missing: HashSet<String> = ["gone".to_owned()].into();
+    assert_eq!(
+        s.acquire_app(Family::V4, &[], None, Some(&missing), Some("phone"))
+            .unwrap()
+            .slot,
+        phone,
+        "backup used when the chosen connections are not there"
+    );
+    assert!(
+        s.acquire_app(Family::V4, &[], None, Some(&missing), None)
+            .is_none(),
+        "a rule with no usable connection refuses the flow"
+    );
+}
+
+#[test]
+fn an_app_rule_falls_back_only_when_every_chosen_connection_is_down() {
+    let (mut s, _) = setup(
+        static_settings(),
+        &[nic("wifi", 1, false), nic("phone", 2, true)],
+    );
+    let wifi = s.slot_id("wifi").unwrap();
+    s.report_probe(wifi, Family::V4, false);
+    let only_wifi: HashSet<String> = ["wifi".to_owned()].into();
+    let lease = s
+        .acquire_app(Family::V4, &[], None, Some(&only_wifi), Some("phone"))
+        .unwrap();
+    assert_eq!(lease.slot, s.slot_id("phone").unwrap());
+}
+
+#[test]
 fn a_connection_that_is_off_gets_no_flows_and_no_probes() {
     let mut off = nic("off", 2, true);
     off.usable = false;

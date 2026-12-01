@@ -14,6 +14,7 @@ sr-platform = { path = "../sr-platform" }
 sr-proxy = { path = "../sr-proxy" }
 sr-api = { path = "../sr-api" }
 sr-vpn = { path = "../sr-vpn" }
+sr-apps = { path = "../sr-apps" }
 serde_json = "1"
 
 [target.'cfg(unix)'.dependencies]

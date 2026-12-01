@@ -68,6 +68,8 @@ struct Pair {
 pub struct Limits {
     clock: Arc<dyn Clock>,
     pairs: HashMap<String, Pair>,
+    /// One bucket per app on top of the link's, keyed by app id.
+    apps: HashMap<String, Pair>,
 }
 
 impl Limits {
@@ -75,6 +77,7 @@ impl Limits {
         Self {
             clock,
             pairs: HashMap::new(),
+            apps: HashMap::new(),
         }
     }
 
@@ -138,6 +141,36 @@ impl Limits {
             self.reserve(name, dir, n)
         }
     }
+
+    /// Set one app's cap, or clear it with 0.
+    pub fn set_app(&mut self, app: &str, mbit: f64) {
+        if mbit > 0.0 && !app.is_empty() {
+            let pair = self.make(mbit);
+            self.apps.insert(app.to_owned(), pair);
+        } else {
+            self.apps.remove(app);
+        }
+    }
+
+    pub fn set_apps(&mut self, caps: &HashMap<String, f64>) {
+        self.apps.clear();
+        for (app, mbit) in caps {
+            self.set_app(app, *mbit);
+        }
+    }
+
+    /// Seconds to wait before moving `n` bytes for an app.
+    pub fn reserve_app(&mut self, app: &str, dir: Direction, n: usize) -> f64 {
+        let now = self.clock.now();
+        let Some(pair) = self.apps.get_mut(app) else {
+            return 0.0;
+        };
+        let bucket = match dir {
+            Direction::Down => &mut pair.down,
+            Direction::Up => &mut pair.up,
+        };
+        bucket.take(n as f64, now)
+    }
 }
 
 #[cfg(test)]
@@ -192,6 +225,20 @@ mod tests {
         l.set("a", 0.1);
         l.reserve("a", Direction::Down, 1_000_000);
         assert_eq!(l.reserve_packet("a", Direction::Down, 400), 0.0);
+    }
+
+    #[test]
+    fn an_app_cap_is_separate_from_the_link_cap() {
+        let c = ManualClock::default();
+        let mut l = limits(&c);
+        l.set("a", 80.0);
+        l.set_app("firefox", 0.8); // 100 KB/s
+        assert_eq!(l.reserve_app("firefox", Direction::Down, 10_000), 0.0);
+        let wait = l.reserve_app("firefox", Direction::Down, 100_000);
+        assert!(wait > 0.8, "the app bucket paces this chunk, wait={wait}");
+        assert_eq!(l.reserve("a", Direction::Down, 50_000), 0.0);
+        l.set_app("firefox", 0.0);
+        assert_eq!(l.reserve_app("firefox", Direction::Down, 1_000_000), 0.0);
     }
 
     #[test]

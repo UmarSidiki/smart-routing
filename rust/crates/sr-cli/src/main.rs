@@ -46,6 +46,7 @@ fn main() -> ExitCode {
         Some("status") => status(json),
         Some("set-share") => set_share(&args),
         Some("config") => show_config(),
+        Some("apps") => apps(),
         Some("doctor") => diag::doctor(),
         Some("report") => diag::report(),
         Some("scan") => diag::scan(),
@@ -61,7 +62,7 @@ fn main() -> ExitCode {
             Err(e) => fail(&e),
         },
         _ => {
-            eprintln!("usage: sr <links|plan|apply [--dry-run]|download URL [-o FILE] [--links a,b]|proxy [--listen ADDR]|on|off|mode vpn|routes|scan|install|uninstall|cleanup|status|set-share LINK N|config|doctor|report|speedtest [URL]|daemon> [--json]");
+            eprintln!("usage: sr <links|plan|apply [--dry-run]|download URL [-o FILE] [--links a,b]|proxy [--listen ADDR]|on|off|mode vpn|routes|scan|install|uninstall|cleanup|status|set-share LINK N|config|apps|doctor|report|speedtest [URL]|daemon> [--json]");
             ExitCode::from(2)
         }
     }
@@ -367,6 +368,44 @@ fn show_config() -> ExitCode {
         }
         Err(e) => fail(&e.to_string()),
     }
+}
+
+/// App rules from the running service or the config file.
+fn apps() -> ExitCode {
+    let config = if let Some(client) = client() {
+        client
+            .call(&sr_api::Request::GetConfig)
+            .ok()
+            .and_then(|r| r.config)
+            .map(|v| v.config)
+    } else {
+        sr_config::Config::load(&service::config_path()).ok()
+    };
+    let Some(config) = config else {
+        return fail("cannot read the settings");
+    };
+    if config.apps.is_empty() {
+        println!("No app rules yet. Apps without a rule use every connection.");
+        return ExitCode::SUCCESS;
+    }
+    for rule in &config.apps {
+        let connections = if rule.connections.is_empty() {
+            "every connection".to_owned()
+        } else {
+            rule.connections.join(", ")
+        };
+        let backup = rule
+            .backup
+            .as_deref()
+            .map_or_else(String::new, |b| format!(", backup {b}"));
+        let cap = if rule.limit_mbit > 0.0 {
+            format!(", cap {:.0} Mbit/s", rule.limit_mbit)
+        } else {
+            String::new()
+        };
+        println!("{}: {connections}{backup}{cap}", rule.id);
+    }
+    ExitCode::SUCCESS
 }
 
 /// `sr mode vpn|routes|off`; `sr on` and `sr off` are the short forms.

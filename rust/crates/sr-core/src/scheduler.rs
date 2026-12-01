@@ -6,7 +6,7 @@
 //! standby/cool-down, speed caps and game-mode stickiness live in the same state so one tick
 //! sees a consistent picture.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::Arc;
 
@@ -345,6 +345,19 @@ impl Scheduler {
         skip: &[SlotId],
         app_port: Option<u16>,
     ) -> Option<Lease> {
+        self.acquire_app(family, skip, app_port, None, None)
+    }
+
+    /// Like [`Scheduler::acquire`], but for an app with a rule: only the named connections may
+    /// carry it, and `backup` is used when all of them are down or missing.
+    pub fn acquire_app(
+        &mut self,
+        family: Family,
+        skip: &[SlotId],
+        app_port: Option<u16>,
+        allowed: Option<&HashSet<String>>,
+        backup: Option<&str>,
+    ) -> Option<Lease> {
         let now = self.clock.now();
         let mut tiers: [Vec<usize>; 3] = Default::default();
         for (i, s) in self.slots.iter().enumerate() {
@@ -361,7 +374,28 @@ impl Scheduler {
             };
             tiers[tier].push(i);
         }
-        let mut pool = tiers.into_iter().find(|t| !t.is_empty())?;
+        let backup_idx = backup.and_then(|name| {
+            self.slots
+                .iter()
+                .position(|s| s.name == name && s.usable_for(family) && !skip.contains(&s.id))
+        });
+        let chosen_pool = if allowed.is_some() {
+            for tier in &mut tiers {
+                tier.retain(|i| allowed.is_some_and(|a| a.contains(&self.slots[*i].name)));
+            }
+            if !tiers[0].is_empty() {
+                Some(tiers[0].clone())
+            } else if !tiers[1].is_empty() {
+                Some(tiers[1].clone())
+            } else if backup_idx.is_some() {
+                backup_idx.map(|i| vec![i])
+            } else {
+                Some(tiers[2].clone()).filter(|t| !t.is_empty())
+            }
+        } else {
+            tiers.into_iter().find(|t| !t.is_empty())
+        };
+        let mut pool = chosen_pool?;
 
         let mut chosen = None;
         if self.settings.game_mode {

@@ -185,7 +185,12 @@ fn addresses(m: &Model, name: &str) -> String {
             .proxies
             .iter()
             .find(|p| p.name == name)
-            .map_or_else(String::new, |p| format!("proxy at {}", p.addr)),
+            .map_or_else(String::new, |p| {
+                p.addr.map_or_else(
+                    || format!("phone proxy on {}", p.networks.join(", ")),
+                    |a| format!("proxy at {a}"),
+                )
+            }),
     }
 }
 

@@ -87,6 +87,59 @@ impl Proxy {
         Ok(ordered)
     }
 
+    /// Open a request: a name goes to a phone proxy so the phone resolves it; otherwise the
+    /// address is resolved here and tried family by family.
+    fn open(&self, req: &Request) -> Result<(TcpStream, Lease, String), u8> {
+        if let Addr::Domain(host) = &req.addr {
+            if self.dialer.has_upstream() {
+                return self.connect_domain(host, req.port);
+            }
+        }
+        let addrs = self.candidates(req).map_err(|_| socks5::REP_UNREACHABLE)?;
+        self.connect(&addrs)
+    }
+
+    /// Remote DNS: the name travels to the proxy, so a phone's mobile DNS is used.
+    fn connect_domain(&self, host: &str, port: u16) -> Result<(TcpStream, Lease, String), u8> {
+        let mut code = socks5::REP_UNREACHABLE;
+        for family in [Family::V4, Family::V6] {
+            let mut skip: Vec<SlotId> = Vec::new();
+            loop {
+                let (lease, name) = {
+                    let mut s = lock(&self.scheduler);
+                    let Some(lease) = s.acquire(family, &skip, None) else {
+                        break;
+                    };
+                    (lease, s.slot_name(lease.slot).unwrap_or_default())
+                };
+                match self
+                    .dialer
+                    .dial_host(&name, host, port, self.connect_timeout)
+                {
+                    Ok(stream) => return Ok((stream, lease, name)),
+                    Err(e) => {
+                        let mut s = lock(&self.scheduler);
+                        s.release(lease);
+                        if e.kind() == io::ErrorKind::ConnectionRefused {
+                            return Err(socks5::REP_REFUSED);
+                        }
+                        s.report_failure(lease.slot, family, cooldown_after(&e));
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::TimedOut | io::ErrorKind::HostUnreachable
+                        ) {
+                            s.report_timeout(lease.slot, family);
+                        }
+                        drop(s);
+                        skip.push(lease.slot);
+                        code = socks5::REP_UNREACHABLE;
+                    }
+                }
+            }
+        }
+        Err(code)
+    }
+
     /// Connect to the first address of each family in turn (so a dead IPv6 path falls back to
     /// IPv4), picking a link per attempt and moving to another link when one fails.
     fn connect(&self, addrs: &[SocketAddr]) -> Result<(TcpStream, Lease, String), u8> {
@@ -183,11 +236,7 @@ impl Proxy {
             addr: host.parse().map_or_else(|_| Addr::Domain(host), Addr::Ip),
             port,
         };
-        let found = self
-            .candidates(&req)
-            .map_err(|_| socks5::REP_UNREACHABLE)
-            .and_then(|a| self.connect(&a));
-        let Ok((remote, lease, name)) = found else {
+        let Ok((remote, lease, name)) = self.open(&req) else {
             return reply(
                 &mut client,
                 "502 Bad Gateway",
@@ -235,11 +284,7 @@ impl Proxy {
             Err(Ok(code)) => return client.write_all(&socks5::reply(code, None)),
             Err(Err(e)) => return Err(e),
         };
-        let addrs = match self.candidates(&req) {
-            Ok(a) => a,
-            Err(_) => return client.write_all(&socks5::reply(socks5::REP_UNREACHABLE, None)),
-        };
-        let (remote, lease, name) = match self.connect(&addrs) {
+        let (remote, lease, name) = match self.open(&req) {
             Ok(x) => x,
             Err(code) => return client.write_all(&socks5::reply(code, None)),
         };

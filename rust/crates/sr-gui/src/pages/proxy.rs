@@ -127,7 +127,12 @@ fn scan_card(ui: &mut Ui, m: &mut Model) {
             muted(ui, "No proxy answered. Check the proxy app is running and the phone is connected, then scan again.");
         }
         for f in found {
-            let known = m.store.config.proxies.iter().any(|p| p.addr == f.addr);
+            let known = m
+                .store
+                .config
+                .proxies
+                .iter()
+                .any(|p| p.addr == Some(f.addr) || p.networks.contains(&f.link));
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&f.link).strong());
                 muted(ui, format!("{} · {}", f.kind.label(), f.addr));
@@ -137,7 +142,9 @@ fn scan_card(ui: &mut Ui, m: &mut Model) {
                     m.store.config.proxies.push(ProxyConfig {
                         name: f.link.clone(),
                         kind: f.kind,
-                        addr: f.addr,
+                        networks: vec![f.link.clone()],
+                        port: f.addr.port(),
+                        addr: None,
                         user: None,
                         pass: None,
                     });
@@ -202,7 +209,11 @@ fn phones_card(ui: &mut Ui, m: &mut Model, st: &mut State) {
             ui.horizontal(|ui| {
                 pill(ui, "PHONE", theme::accent());
                 ui.label(RichText::new(&p.name).strong());
-                muted(ui, format!("{} · {}", p.kind.label(), p.addr));
+                let where_ = p.addr.map_or_else(
+                    || format!("on {}", p.networks.join(", ")),
+                    |a| a.to_string(),
+                );
+                muted(ui, format!("{} · {}", p.kind.label(), where_));
                 if ui.small_button("Remove").clicked() {
                     remove = Some(i);
                 }
@@ -263,14 +274,16 @@ fn add_proxy(m: &mut Model, st: &mut State) -> Result<(), String> {
     if m.store.config.proxies.iter().any(|p| p.name == name) {
         return Err(format!("There is already a proxy called {name}."));
     }
-    let addr = st.addr.trim().parse().map_err(|_| {
+    let addr: std::net::SocketAddr = st.addr.trim().parse().map_err(|_| {
         "Address must look like 192.168.42.129:1080 (an IP, a colon and a port).".to_owned()
     })?;
     let some = |s: &str| (!s.is_empty()).then(|| s.to_owned());
     m.store.config.proxies.push(ProxyConfig {
         name,
         kind: st.kind,
-        addr,
+        networks: Vec::new(),
+        port: addr.port(),
+        addr: Some(addr),
         user: some(&st.user),
         pass: some(&st.pass),
     });
