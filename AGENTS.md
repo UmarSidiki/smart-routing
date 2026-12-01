@@ -1,6 +1,6 @@
 # Agent notes
 
-Smart Routing is a Rust workspace in `rust/` (crate map: `rust/README.md`). The old Python app is on the `legacy` branch; do not edit it from `main`.
+Smart Routing is a Rust workspace in `rust/` (crate map: `rust/README.md`).
 
 - Check everything: `./scripts/test.sh` (fmt, clippy `-D warnings`, tests). Run it before saying anything is done.
 - Run the window: `./scripts/dev-run.sh` (`smart-routing-gui --page health` opens a page directly). Install: `./scripts/install.sh`.

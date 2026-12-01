@@ -61,7 +61,7 @@ mod tests {
     }
 
     #[test]
-    fn multipath_matches_the_python_command() {
+    fn multipath_lists_every_nexthop_with_its_weight() {
         let plan = RoutePlan {
             uplinks: vec![up("eno1", "1.1.1.1", 3), up("wlan0", "2.2.2.2", 1)],
             ..Default::default()

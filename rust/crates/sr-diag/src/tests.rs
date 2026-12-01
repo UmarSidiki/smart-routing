@@ -74,7 +74,7 @@ fn scrub_leaves_times_and_plain_words_alone() {
 }
 
 #[test]
-fn old_python_scripts_are_flagged_with_a_fix() {
+fn old_route_scripts_are_flagged_with_a_fix() {
     let mut f = healthy();
     f.legacy_scripts = true;
     let c = run_checks(&f);

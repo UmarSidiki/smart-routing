@@ -122,7 +122,7 @@ fn linux_checks(f: &Facts) -> Vec<Check> {
             check(
                 "Old version",
                 Level::Fail,
-                "Scripts from the Python version are still installed and keep resetting your routes.",
+                "Route scripts from an earlier version are still installed and keep resetting your routes.",
                 "Move them aside (they are kept in /etc/smart-routing/legacy).",
             ),
             Fix::DisableLegacy,

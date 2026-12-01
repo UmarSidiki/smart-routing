@@ -143,7 +143,7 @@ mod tests {
     }
 
     #[test]
-    fn candidate_names_match_the_python_rules() {
+    fn candidate_names_are_real_connections_only() {
         for ok in [
             "eth0", "usb0", "bnep0", "eno1", "enp3s0", "wlan0", "wlp2s0", "wwan0", "wwp0s1",
         ] {

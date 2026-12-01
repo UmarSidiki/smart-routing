@@ -1,5 +1,5 @@
-//! The Python version installed NetworkManager scripts that rewrite the default route. They fight
-//! the Rust service, so they are detected and moved aside (never deleted).
+//! An earlier version installed NetworkManager scripts that rewrite the default route. They fight
+//! the service, so they are detected and moved aside (never deleted).
 
 use std::fs;
 use std::io;

@@ -33,7 +33,7 @@ pub fn load_config(log: &dyn Fn(&str)) -> Config {
     })
 }
 
-/// Legacy weights file, overridden per link by the config's shares.
+/// The older weights file (`/etc/smart-multipath.weights`), overridden per link by the config's shares.
 pub fn load_weights(config: &Config) -> HashMap<String, u32> {
     let mut shares = fs::read_to_string(WEIGHTS_FILE)
         .map(|t| weights::parse(&t))

@@ -26,4 +26,4 @@ Reports about any of these rules being broken are in scope.
 
 ## Supported versions
 
-Only the latest release gets security fixes. The Python version on the `legacy` branch is no longer maintained.
+Only the latest release gets security fixes.

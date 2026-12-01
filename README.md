@@ -11,7 +11,7 @@ Plug in Ethernet, join Wi-Fi, tether a phone. Smart Routing spreads your interne
 
 ![Smart Routing home screen](docs/images/home-dark.png)
 
-> Smart Routing is written in Rust: one program, no Python, no runtime other than `ip` on Linux. The earlier Python version is kept on the [`legacy`](../../tree/legacy) branch, with its own docs.
+> One program, written in Rust, with no runtime other than `ip` on Linux.
 
 ## What you get
 

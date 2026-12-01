@@ -98,7 +98,7 @@ pub fn scan() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Move the Python version's route scripts aside. Needs root.
+/// Move an earlier version's route scripts aside. Needs root.
 pub fn disable_legacy() -> ExitCode {
     if !sr_platform::is_root() {
         eprintln!("error: this needs root (run with sudo)");
