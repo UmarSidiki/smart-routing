@@ -29,19 +29,32 @@ makepkg -si
 
 ### Publishing it on the AUR (for the maintainer)
 
-The AUR needs an account and an SSH key, so this step is done by a person.
+The AUR takes packages over SSH, using a key tied to your AUR account. This repository has a GitHub Action ([`aur.yml`](../.github/workflows/aur.yml)) that does the publishing, so the key lives in GitHub, not on your laptop.
 
-1. Create an account at <https://aur.archlinux.org> and add your SSH public key under *My Account*.
-2. Clone the empty package repository, copy the files in, and push:
+**What the Action does.** In a clean Arch container it builds the package, lints it with `namcap`, writes `.SRCINFO`, and (only when you ask) pushes both to the AUR. It trusts only the AUR's own published SSH host keys: it compares the fingerprints it sees with the three listed on <https://aur.archlinux.org> and stops if any differ. It does not use any third-party Action, so nobody else's code ever sees the key.
 
-   ```bash
-   git clone ssh://aur@aur.archlinux.org/smart-routing-git.git
-   cp packaging/aur/smart-routing-git/PKGBUILD smart-routing-git/
-   cd smart-routing-git
-   makepkg --printsrcinfo > .SRCINFO
-   git add PKGBUILD .SRCINFO && git commit -m "Initial import" && git push
-   ```
-3. Check it with `namcap PKGBUILD` first, and fix anything it reports.
+**One-time setup.**
+
+1. Make a key just for this: `ssh-keygen -t ed25519 -N "" -C "github-actions-aur" -f aur_key`.
+2. In your AUR account (*My Account*, then *SSH Public Key*) add the contents of `aur_key.pub`.
+3. Store the **private** key as a repository secret named `AUR_SSH_PRIVATE_KEY`: `gh secret set AUR_SSH_PRIVATE_KEY < aur_key`. Then delete the local copy of `aur_key`.
+4. Try it without publishing. Run the workflow by hand and leave "publish" off: `gh workflow run aur.yml`. It builds and checks only.
+5. Publish once: `gh workflow run aur.yml -f publish=true`. The first push creates the package on the AUR.
+6. To publish automatically whenever the package files change, set the repository variable: `gh variable set AUR_ENABLED --body true`.
+
+To revoke access later, remove the key from your AUR account and delete the secret.
+
+**Without the Action,** push by hand:
+
+```bash
+git clone ssh://aur@aur.archlinux.org/smart-routing-git.git
+cp packaging/aur/smart-routing-git/PKGBUILD smart-routing-git/
+cd smart-routing-git
+makepkg --printsrcinfo > .SRCINFO
+git add PKGBUILD .SRCINFO && git commit -m "Initial import" && git push
+```
+
+Check the PKGBUILD with `namcap PKGBUILD` first. (The AUR only accepts the branch named `master`.)
 
 ### A release package (`smart-routing`)
 
