@@ -83,12 +83,14 @@ Because of this, a Flatpak is not the right *first* way to ship Smart Routing. D
 ### If you want to try the draft
 
 ```bash
-flatpak install org.kde.Platform//6.9 org.kde.Sdk//6.9 com.riverbankcomputing.PyQt.BaseApp//6.9   # check the versions first
+flatpak install flathub org.kde.Platform//6.11 org.kde.Sdk//6.11 com.riverbankcomputing.PyQt.BaseApp//6.11
 flatpak-builder --user --install --force-clean build-dir packaging/flatpak/io.github.umarsidiki.SmartRouting.yml
 flatpak run io.github.umarsidiki.SmartRouting
 ```
 
-Expect to fix things. The runtime version, the base app and the source pinning (Flathub wants a tag or commit, not `main`) were written from documentation and have not been checked against a build.
+That downloads a few gigabytes of runtime.
+
+What has been checked: the manifest parses (`flatpak-builder --show-manifest`), the runtime and base app versions exist on Flathub (6.10 and 6.11 on 2026-12-01), and the AppStream file validates. What has **not** been checked: an actual build. Expect to fix things, and note that Flathub wants a pinned tag or commit as the source, not `main`.
 
 ## Other distributions
 

@@ -2,10 +2,10 @@
 # computer's routes by itself, so this build is only the window. The real work needs the host package.
 app-id: io.github.umarsidiki.SmartRouting
 runtime: org.kde.Platform
-runtime-version: '6.9'          # check the current KDE runtime before building
+runtime-version: '6.11'         # Flathub offers 6.10 and 6.11 (checked 2026-12-01)
 sdk: org.kde.Sdk
 base: com.riverbankcomputing.PyQt.BaseApp
-base-version: '6.9'             # must match the runtime
+base-version: '6.11'            # must match the runtime; the PyQt base app has a 6.11 branch
 command: smart-routing-gui
 finish-args:
   - --share=ipc
