@@ -28,6 +28,8 @@ pub struct Facts {
     pub service_version: Option<String>,
     /// Names and paths that must never appear in a support report.
     pub secrets: Vec<String>,
+    /// The config's sharing mode is VPN.
+    pub vpn_mode: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -209,6 +211,34 @@ fn linux_checks(f: &Facts) -> Vec<Check> {
             "",
         ),
     });
+    if f.vpn_mode {
+        let adapter = f.interfaces.iter().any(|i| i.name == "sr0");
+        out.push(if adapter {
+            check(
+                "VPN adapter",
+                Level::Ok,
+                "The virtual adapter sr0 is up.",
+                "",
+            )
+        } else {
+            check(
+                "VPN adapter",
+                Level::Fail,
+                "VPN mode is on but sr0 is missing, so apps keep using one link.",
+                "Restart the background service with `sudo systemctl restart smart-routing`.",
+            )
+        });
+        if f.interfaces.iter().any(|i| {
+            i.name != "sr0" && (i.tun || i.name.starts_with("wg") || i.name == "tailscale0")
+        }) {
+            out.push(check(
+                "Other VPN",
+                Level::Warn,
+                "Another VPN adapter is active. Two VPNs can fight over the default route.",
+                "Turn the other VPN off while sharing, or use Route mode.",
+            ));
+        }
+    }
     if f.service_installed {
         out.push(match &f.service_version {
             Some(v) if *v == f.version => check(

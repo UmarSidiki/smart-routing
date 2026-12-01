@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- VPN mode on Linux: a local virtual adapter (`sr0`, `198.18.0.1/30`, MTU 9000) that every app uses. Each TCP connection and UDP association ends in the engine and is re-dialled over the link the scheduler picks, with no outside server. `/1` routes mean a crash cannot leave the machine offline.
+- VPN mode balances IPv6 when every usable link has it and blocks it immediately otherwise, answers ping, pins a game's UDP source port, and pauses its routes while only one connection works (the adapter stays).
+- New configs start in VPN mode on Linux; `sr mode vpn|routes|off` switches. The systemd unit is hardened (`NoNewPrivileges`, `ProtectSystem=strict`, `StateDirectory`, `RuntimeDirectory`, a small capability set and `/dev/net/tun` only).
+- Health checks that `sr0` exists in VPN mode and warns when another VPN adapter is active.
 - One engine: the background service now owns the scheduler, the local proxy and the config. The window and `sr` read a shared snapshot and send changes over `/run/smart-routing/control.sock`; anyone may read, while changes come from root or users listed in `/etc/smart-routing/users`.
 - `sr on`, `sr off`, `sr mode routes|vpn`, `sr status`, `sr set-share` and `sr config` use the running service; without it they behave as before.
 - Settings are keyed by the network (NetworkManager name, USB phone serial, then adapter), so a name, colour, share, cap or allowance stays with the phone or Wi-Fi network rather than the adapter.

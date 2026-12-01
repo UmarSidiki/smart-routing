@@ -1,0 +1,22 @@
+[package]
+name = "sr-vpn"
+version = "0.1.0"
+description = "VPN mode: a local virtual adapter that every app uses, with each flow sent over the best connection."
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sr-core = { path = "../sr-core" }
+sr-proxy = { path = "../sr-proxy" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "io-util", "macros", "sync"] }
+tun-rs = { version = "2.8", features = ["async_tokio"] }
+ipstack = "1.0"
+socket2 = { version = "0.6", features = ["all"] }
+sr-linux = { path = "../sr-linux" }
+etherparse = "0.20"
+
+[lints]
+workspace = true

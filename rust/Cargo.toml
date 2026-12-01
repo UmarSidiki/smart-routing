@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/sr-core", "crates/sr-linux", "crates/sr-daemon", "crates/sr-dl", "crates/sr-proxy", "crates/sr-config", "crates/sr-install", "crates/sr-diag", "crates/sr-platform", "crates/sr-api", "crates/sr-cli", "crates/sr-gui"]
+members = ["crates/sr-core", "crates/sr-linux", "crates/sr-daemon", "crates/sr-dl", "crates/sr-proxy", "crates/sr-config", "crates/sr-install", "crates/sr-diag", "crates/sr-platform", "crates/sr-api", "crates/sr-vpn", "crates/sr-cli", "crates/sr-gui"]
 
 [workspace.package]
 edition = "2021"

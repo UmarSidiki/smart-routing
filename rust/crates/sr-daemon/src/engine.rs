@@ -69,7 +69,8 @@ impl Engine {
             proxies: Vec::new(),
             v6: V6Mode::Auto,
             blocked: HashSet::new(),
-            mode: SharingMode::default(),
+            // Before a config is read, behave like today: route mode.
+            mode: SharingMode::Route,
             last_commands: None,
         }
     }
@@ -143,14 +144,17 @@ impl Engine {
             .map(|s| s.name)
             .collect();
         let mut plan = plan::build(interfaces, weights, &paused, health_on, self.v6);
-        if self.mode == SharingMode::Off {
+        if self.mode != SharingMode::Route {
+            // VPN mode has its own /1 routes and Off has none, so the route-mode default goes.
             plan.uplinks.clear();
             plan.paused.clear();
-            plan.switched_off = interfaces
-                .iter()
-                .filter(|i| i.candidate && i.is_up())
-                .map(|i| i.name.clone())
-                .collect();
+            if self.mode == SharingMode::Off {
+                plan.switched_off = interfaces
+                    .iter()
+                    .filter(|i| i.candidate && i.is_up())
+                    .map(|i| i.name.clone())
+                    .collect();
+            }
             plan.v6 = V6Policy::Leave;
         }
         let commands = route_cmd::commands(&plan);
@@ -247,7 +251,7 @@ mod tests {
     fn a_configured_phone_proxy_is_a_phone_slot_but_never_a_route() {
         let (mut e, _) = engine();
         let cfg = sr_config::Config::parse(
-            "[[proxies]]\nname = \"phone\"\naddr = \"192.168.42.129:1080\"\n",
+            "mode = \"route\"\n[[proxies]]\nname = \"phone\"\naddr = \"192.168.42.129:1080\"\n",
         )
         .unwrap();
         e.configure(&cfg, &HashMap::new());

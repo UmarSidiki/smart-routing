@@ -23,6 +23,33 @@ How large a part of new flows a connection gets. Share 2 gets about twice as man
 **Balance by measured speed (auto weights)**
 Weighting connections by what they actually carry instead of the shares you set.
 
+## How sharing works
+
+**Engine**
+The one part that carries traffic and decides which connection each new flow uses. It runs in the
+background service; the window and `sr` are its clients.
+_Avoid_: backend, core.
+
+**Sharing mode**
+How apps reach the engine: **VPN mode** (default on Linux; a config without `mode` starts in it),
+**Route mode** (kernel routes, lighter, Linux only) or **Off**. The local proxy works in every mode.
+
+**VPN mode**
+A virtual network adapter on this computer that every app uses, with no outside server. Many
+connections use all links; one connection uses one link.
+_Avoid_: tunnel, bonding.
+
+**Virtual adapter**
+The network adapter VPN mode adds (`sr0`). It disappears when sharing stops.
+
+**Route mode**
+The default route lists every connection and the kernel spreads flows. Cannot use phone proxies
+directly, app rules or speed caps.
+
+**Network**
+The Wi-Fi network or wired profile a connection is on right now. A connection's name, colour,
+share, cap and allowance belong to its network.
+
 ## The pieces
 
 **Scheduler**
@@ -51,6 +78,13 @@ Keeping each game's UDP traffic on one connection so its source address stays st
 
 **Speed cap**
 A limit in Mbit/s for one connection (token bucket). 0 means none.
+
+**Data allowance**
+How much a connection may carry per day, week or month. Near the end you are warned; when it is
+used up the connection gets no new flows until the period resets.
+
+**Display name / colour**
+Your own name and colour for a connection, shown instead of the adapter name everywhere.
 
 **Multi-link downloader**
 `sr download` and the Download page: one file fetched in ranged blocks over every connection at once, with hedging for slow blocks and retry with backoff.

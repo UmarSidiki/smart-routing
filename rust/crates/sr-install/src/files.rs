@@ -11,7 +11,16 @@ pub fn systemd_unit(bin_dir: &Path) -> String {
          ExecStart={0}/sr daemon\n\
          ExecStopPost={0}/sr cleanup\n\
          Restart=on-failure\n\
-         RestartSec=3\n\n\
+         RestartSec=3\n\
+         NoNewPrivileges=true\n\
+         ProtectSystem=strict\n\
+         ReadWritePaths=/etc/smart-routing\n\
+         StateDirectory=smart-routing\n\
+         RuntimeDirectory=smart-routing\n\
+         ProtectHome=true\n\
+         PrivateTmp=true\n\
+         CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SYS_PTRACE CAP_DAC_READ_SEARCH\n\
+         DeviceAllow=/dev/net/tun rw\n\n\
          [Install]\n\
          WantedBy=multi-user.target\n",
         bin_dir.display()

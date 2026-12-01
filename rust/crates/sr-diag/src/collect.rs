@@ -58,6 +58,9 @@ pub fn facts(interfaces: Vec<sr_linux::model::Interface>, is_root: bool) -> Fact
         hash_v6,
         service_version: service_version(),
         secrets: secrets(),
+        vpn_mode: sr_config::Config::load(Path::new(sr_config::SYSTEM_PATH))
+            .map(|c| c.mode == sr_config::SharingMode::Vpn)
+            .unwrap_or(false),
     }
 }
 

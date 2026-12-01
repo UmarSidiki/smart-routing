@@ -18,13 +18,24 @@ pub const COLORS: [&str; 8] = [
 ];
 
 /// How apps reach the engine.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SharingMode {
     Off,
-    #[default]
     Route,
     Vpn,
+}
+
+impl Default for SharingMode {
+    /// A config written before modes existed starts in VPN mode on Linux, where the adapter is
+    /// available; elsewhere the local proxy and route mode behave as before.
+    fn default() -> Self {
+        if cfg!(target_os = "linux") {
+            Self::Vpn
+        } else {
+            Self::Route
+        }
+    }
 }
 
 impl SharingMode {

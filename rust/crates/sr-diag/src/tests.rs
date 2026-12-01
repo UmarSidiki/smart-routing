@@ -29,6 +29,7 @@ fn healthy() -> Facts {
         hash_v6: Some("1".into()),
         service_version: Some("1".into()),
         secrets: Vec::new(),
+        vpn_mode: false,
     }
 }
 

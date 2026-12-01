@@ -231,6 +231,25 @@ pub fn run_forever(log: &dyn Fn(&str)) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
+fn start_vpn(engine: &Engine) -> Result<sr_vpn::Handle, String> {
+    use sr_proxy::dial::PlatformDialer;
+
+    let pinned = Arc::clone(&engine.pinned);
+    let dialer = Arc::new(PlatformDialer::new(
+        Arc::clone(&pinned),
+        Arc::clone(&engine.upstreams),
+    ));
+    let index_pinned = Arc::clone(&pinned);
+    let index_of = Arc::new(move |name: &str| index_pinned.platform().interface_index(name));
+    sr_vpn::start(sr_vpn::Options {
+        scheduler: Arc::clone(&engine.scheduler),
+        dialer,
+        index_of,
+        log: Arc::new(|m: &str| eprintln!("smart-routing: {m}")),
+    })
+}
+
+#[cfg(target_os = "linux")]
 fn run_forever_linux(engine: &mut Engine, log: &dyn Fn(&str)) -> Result<(), String> {
     use crate::control::Control;
     use sr_api::Snapshot;
@@ -253,7 +272,25 @@ fn run_forever_linux(engine: &mut Engine, log: &dyn Fn(&str)) -> Result<(), Stri
     let mut last_bytes: HashMap<String, u64> = HashMap::new();
     let mut warned: HashSet<String> = HashSet::new();
     let mut last_save = Instant::now();
+    let mut vpn: Option<sr_vpn::Handle> = None;
     loop {
+        let wanted = load_config(log).mode;
+        match (wanted, vpn.is_some()) {
+            (SharingMode::Vpn, false) => match start_vpn(engine) {
+                Ok(handle) => {
+                    vpn = Some(handle);
+                }
+                Err(e) => log(&format!("VPN mode could not start: {e}")),
+            },
+            (SharingMode::Vpn, true) => {}
+            (_, true) => {
+                if let Some(mut handle) = vpn.take() {
+                    handle.stop();
+                    log("VPN mode off");
+                }
+            }
+            (_, false) => {}
+        }
         match run_once(engine, true, Some(&mut usage)) {
             Ok(round) => {
                 if round.changed {
@@ -307,7 +344,7 @@ fn run_forever_linux(engine: &mut Engine, log: &dyn Fn(&str)) -> Result<(), Stri
                     }
                     last_save = Instant::now();
                 }
-                let snap = snapshot::build(
+                let mut snap = snapshot::build(
                     &round,
                     &stats,
                     &config,
@@ -316,6 +353,9 @@ fn run_forever_linux(engine: &mut Engine, log: &dyn Fn(&str)) -> Result<(), Stri
                     true,
                     None,
                 );
+                if config.mode == SharingMode::Vpn && vpn.is_some() {
+                    snap.online = true;
+                }
                 *control.snapshot.lock().unwrap_or_else(|e| e.into_inner()) = Some(snap);
             }
             Err(e) => {
