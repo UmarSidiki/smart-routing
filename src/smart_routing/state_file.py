@@ -139,6 +139,52 @@ def paused_connections(now: int | None = None) -> list[str]:
     return [n for n in names if isinstance(n, str)]
 
 
+AUTO_PAUSE_MAX_AGE = HEALTH_MAX_AGE
+
+
+def record_auto_pause(paused: bool) -> None:
+    """Remember that the app paused or resumed itself for having too few connections."""
+
+    def change(data: dict[str, Any]) -> None:
+        data["auto_pause"] = {"paused": bool(paused), "checked_at": _now()}
+
+    try:
+        _update(change)
+    except OSError:
+        pass
+
+
+def auto_paused() -> bool:
+    """True when Smart Routing paused itself for having too few connections. Empty when there is none."""
+    d = read().get("auto_pause")
+    if not isinstance(d, dict):
+        return False
+    try:
+        age = _now() - int(d.get("checked_at", 0))
+    except (TypeError, ValueError):
+        return False
+    if age > AUTO_PAUSE_MAX_AGE:
+        return False
+    return bool(d.get("paused"))
+
+
+def set_manual_override(on: bool) -> None:
+    """The person chose to start sharing even with a single connection. True until they pick again."""
+    try:
+        _ensure_dir()
+        atomic_write(STATE_DIR / "manual-override", "1\n" if on else "")
+    except OSError:
+        pass
+
+
+def manual_override() -> bool:
+    """Has the person chosen to start sharing anyway (for example with one connection)?"""
+    try:
+        return (STATE_DIR / "manual-override").exists()
+    except OSError:
+        return False
+
+
 def record_phone_address(ip: str) -> bool:
     """Remember the proxy's address for the tunnel service. False if it is not a plain IPv4 address."""
     if not is_ipv4(ip):

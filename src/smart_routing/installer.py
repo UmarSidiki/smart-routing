@@ -20,8 +20,38 @@ DAEMON_UNIT = ASSETS["daemon_unit"]["dst"]
 NOTIFY_PATH_UNIT = "smart-routing-notify.path"
 NOTIFY_FILES = [ASSETS["notify_path"]["dst"], ASSETS["notify_service"]["dst"]]
 
-ARCH_DEPS = ["python", "python-pyqt6", "polkit", "iproute2", "systemd", "networkmanager", "jq"]
-ARCH_OPTIONAL = ["tun2socks"]
+# What Smart Routing needs, per distribution family, and the package manager that installs it.
+# The same app runs on any of them: the names are the ones that distro's package manager knows.
+# tun2socks is optional everywhere: the proxy is only needed for a phone proxy, never for plain sharing.
+FAMILY_PACKAGES: dict[str, dict] = {
+    "arch": {
+        "manager": "pacman",
+        "deps": ["python", "python-pyqt6", "python-setuptools", "polkit", "iproute2", "systemd", "networkmanager", "jq"],
+        "optional": ["tun2socks"],
+    },
+    "debian": {
+        "manager": "apt",
+        "deps": ["python3", "python3-pyqt6", "python3-setuptools", "polkit", "iproute2", "network-manager", "jq"],
+        "optional": ["tun2socks"],
+    },
+    "fedora": {
+        "manager": "dnf",
+        "deps": ["python3", "python3-qt6", "python3-setuptools", "polkit", "iproute", "NetworkManager", "jq"],
+        "optional": ["tun2socks"],
+    },
+    "opensuse": {
+        "manager": "zypper",
+        "deps": ["python3", "python3-pyqt6", "python3-setuptools", "polkit", "iproute2", "networkmanager", "jq"],
+        "optional": ["tun2socks"],
+    },
+    "alpine": {
+        "manager": "apk",
+        "deps": ["python3", "py3-qt6", "py3-pip"],
+        "optional": ["tun2socks"],
+    },
+}
+
+GENERIC_DEPS = ["python3", "python3-pyqt6", "python-setuptools", "polkit", "iproute2", "network-manager", "jq"]
 
 
 @dataclass
@@ -43,7 +73,7 @@ def _run(cmd: list[str], check: bool = False) -> subprocess.CompletedProcess:
 
 
 def detect_os() -> dict:
-    info = {"id": "", "like": "", "name": "", "pkg": None}
+    info = {"id": "", "like": "", "name": "", "pkg": None, "family": "other"}
     p = Path("/etc/os-release")
     if p.exists():
         for line in p.read_text(errors="ignore").splitlines():
@@ -55,41 +85,88 @@ def detect_os() -> dict:
     info["id"] = info.get("id", "")
     info["like"] = info.get("id_like", info.get("like", ""))
     info["name"] = info.get("pretty_name", info.get("name", ""))
-    if shutil.which("pacman"):
-        info["pkg"] = "pacman"
-    elif shutil.which("apt-get"):
-        info["pkg"] = "apt"
-    elif shutil.which("dnf"):
-        info["pkg"] = "dnf"
+    hay = f"{info.get('id', '')} {info.get('like', '')}".casefold()
+    if any(tag in hay for tag in ("debian", "ubuntu", "mint", "pop", "raspbian", "kali")):
+        family = "debian"
+    elif any(tag in hay for tag in ("fedora", "rhel", "redhat", "rocky", "almalinux", "centos")):
+        family = "fedora"
+    elif any(tag in hay for tag in ("suse", "opensuse")):
+        family = "opensuse"
+    elif any(tag in hay for tag in ("arch", "manjaro", "endeavouros", "endeavour", "arcolinux", "garuda")):
+        family = "arch"
+    elif "alpine" in hay:
+        family = "alpine"
+    else:
+        family = "other"
+    info["family"] = family
+    spec = FAMILY_PACKAGES.get(family)
+    info["pkg"] = spec["manager"] if spec else None
     return info
+
+
+def _package_present(manager: str, pkg: str) -> bool:
+    """Is this package known to the distribution's package manager? False when it is missing."""
+    if manager == "pacman":
+        return _run(["pacman", "-Q", pkg]).returncode == 0
+    if manager == "apt":
+        return _run(["apt-cache", "show", pkg]).returncode == 0
+    if manager == "dnf":
+        return _run(["dnf", "list", "available", pkg]).returncode == 0
+    if manager == "zypper":
+        return _run(["zypper", "info", pkg]).returncode == 0
+    if manager == "apk":
+        return _run(["apk", "info", pkg]).returncode == 0
+    return True  # an unknown manager: assume the package is there, never try to install
+
+
+def _missing_packages(manager: str, pkgs: list[str]) -> list[str]:
+    return [pkg for pkg in pkgs if not _package_present(manager, pkg)]
+
+
+def _install_command(manager: str, pkgs: list[str]) -> list[str]:
+    if manager == "pacman":
+        return ["pacman", "-S", "--needed", "--noconfirm", *pkgs]
+    if manager == "apt":
+        return ["apt-get", "install", "-y", "--no-install-recommends", *pkgs]
+    if manager == "dnf":
+        return ["dnf", "install", "-y", *pkgs]
+    if manager == "zypper":
+        return ["zypper", "install", "-y", *pkgs]
+    if manager == "apk":
+        return ["apk", "add", *pkgs]
+    return list(pkgs)
 
 
 def install_dependencies(dry_run: bool = False) -> list[StepResult]:
     osinfo = detect_os()
     results = []
-    if osinfo.get("pkg") != "pacman":
-        results.append(StepResult("deps", "manual", f"Unsupported/unknown package manager ({osinfo.get('pkg')}); install: {', '.join(ARCH_DEPS)} and tun2socks"))
+    family = osinfo.get("family") or "other"
+    spec = FAMILY_PACKAGES.get(family)
+    manager = spec["manager"] if spec else None
+    if not manager:
+        results.append(StepResult(
+            "deps", "manual",
+            f"Unsupported/unknown package manager ({osinfo.get('pkg')}); install: {', '.join(GENERIC_DEPS)} and tun2socks",
+        ))
         return results
-    missing = []
-    for pkg in ARCH_DEPS:
-        p = _run(["pacman", "-Q", pkg])
-        if p.returncode != 0:
-            missing.append(pkg)
-    if shutil.which("tun2socks") is None:
-        # tun2socks may be in AUR; don't hard-fail automated pacman -S
-        results.append(StepResult("tun2socks", "skipped", "tun2socks is not installed. You only need it to use a proxy."))
+    missing = _missing_packages(manager, list(spec["deps"]))
     if not missing:
-        results.append(StepResult("deps", "unchanged", "All pacman dependencies present"))
+        results.append(StepResult("deps", "unchanged", f"All packages present ({manager})"))
+        if shutil.which("tun2socks") is None:
+            # tun2socks may be in an AUR or a distro package; do not hard-fail an automated install.
+            results.append(StepResult("tun2socks", "skipped", "tun2socks is not installed. You only need it to use a proxy."))
         return results
+    cmd = _install_command(manager, missing)
     if dry_run:
-        results.append(StepResult("deps", "would-install", "pacman -S --needed " + " ".join(missing)))
+        results.append(StepResult("deps", "would-install", " ".join(cmd)))
         return results
-    cmd = ["pacman", "-S", "--needed", "--noconfirm"] + missing
     p = _run(cmd)
     if p.returncode == 0:
         results.append(StepResult("deps", "installed", " ".join(cmd)))
     else:
         results.append(StepResult("deps", "failed", p.stderr.strip() or p.stdout.strip()))
+    if shutil.which("tun2socks") is None:
+        results.append(StepResult("tun2socks", "skipped", "tun2socks is not installed. You only need it to use a proxy."))
     return results
 
 
