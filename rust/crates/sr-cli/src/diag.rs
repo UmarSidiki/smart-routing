@@ -83,3 +83,35 @@ pub fn speedtest(url: Option<&str>) -> ExitCode {
     }
     ExitCode::SUCCESS
 }
+
+/// Look for a phone proxy on every connection's gateway. Reports only.
+pub fn scan() -> ExitCode {
+    let pinned = sr_platform::Pinned::new(sr_platform::host());
+    let links = pinned.platform().interfaces().unwrap_or_default();
+    let found = sr_proxy::discover::scan(&links, &|l, a, t| pinned.dial(l, a, t));
+    if found.is_empty() {
+        println!("no proxy answered on any connection");
+    }
+    for f in &found {
+        println!("{}: {:?} proxy at {}", f.link, f.kind, f.addr);
+    }
+    ExitCode::SUCCESS
+}
+
+/// Move the Python version's route scripts aside. Needs root.
+pub fn disable_legacy() -> ExitCode {
+    if !sr_platform::is_root() {
+        eprintln!("error: this needs root (run with sudo)");
+        return ExitCode::FAILURE;
+    }
+    match sr_install::legacy::disable(std::path::Path::new("/")) {
+        Ok(moved) => {
+            println!("moved {} old script(s) aside", moved.len());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

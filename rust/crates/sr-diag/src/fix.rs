@@ -9,6 +9,7 @@ pub enum Fix {
     InstallIproute,
     InstallService,
     StartService,
+    DisableLegacy,
 }
 
 impl Fix {
@@ -17,6 +18,7 @@ impl Fix {
             Self::InstallIproute => "Install iproute2",
             Self::InstallService => "Install service",
             Self::StartService => "Start service",
+            Self::DisableLegacy => "Move old scripts aside",
         }
     }
 }
@@ -33,7 +35,7 @@ pub fn command(fix: Fix, os_release: &str, bin_dir: &Path) -> Result<Vec<String>
                     .collect()
             })
             .ok_or_else(|| "This distribution is not recognised: install iproute2 by hand.".into()),
-        Fix::InstallService => {
+        Fix::InstallService | Fix::DisableLegacy => {
             let sr = bin_dir.join("sr");
             if !sr.is_file() {
                 return Err(format!(
@@ -41,7 +43,12 @@ pub fn command(fix: Fix, os_release: &str, bin_dir: &Path) -> Result<Vec<String>
                     sr.display()
                 ));
             }
-            Ok(vec![sr.display().to_string(), "install".into()])
+            let sub = if fix == Fix::InstallService {
+                "install"
+            } else {
+                "disable-legacy"
+            };
+            Ok(vec![sr.display().to_string(), sub.into()])
         }
         Fix::StartService => Ok(owned(&[
             "systemctl",

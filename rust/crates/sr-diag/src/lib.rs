@@ -13,6 +13,7 @@ use sr_linux::model::Interface;
 pub struct Facts {
     pub interfaces: Vec<Interface>,
     pub is_root: bool,
+    pub legacy_scripts: bool,
     pub ip_found: bool,
     pub has_systemd: bool,
     pub service_installed: bool,
@@ -116,6 +117,17 @@ pub fn run_checks(f: &Facts) -> Vec<Check> {
 /// Checks that only apply where Linux routes carry the traffic.
 fn linux_checks(f: &Facts) -> Vec<Check> {
     let mut out = Vec::new();
+    if f.legacy_scripts {
+        out.push(fixable(
+            check(
+                "Old version",
+                Level::Fail,
+                "Scripts from the Python version are still installed and keep resetting your routes.",
+                "Move them aside (they are kept in /etc/smart-routing/legacy).",
+            ),
+            Fix::DisableLegacy,
+        ));
+    }
     out.push(if f.ip_found {
         check(
             "Routing tool",

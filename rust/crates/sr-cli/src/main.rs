@@ -44,6 +44,8 @@ fn main() -> ExitCode {
         Some("config") => show_config(),
         Some("doctor") => diag::doctor(),
         Some("report") => diag::report(),
+        Some("scan") => diag::scan(),
+        Some("disable-legacy") => diag::disable_legacy(),
         Some("speedtest") => diag::speedtest(
             args.iter()
                 .skip(1)
@@ -55,7 +57,7 @@ fn main() -> ExitCode {
             Err(e) => fail(&e),
         },
         _ => {
-            eprintln!("usage: sr <links|plan|apply [--dry-run]|download URL [-o FILE] [--links a,b]|proxy [--listen ADDR]|install|uninstall|status|set-share LINK N|config|doctor|report|speedtest [URL]|daemon> [--json]");
+            eprintln!("usage: sr <links|plan|apply [--dry-run]|download URL [-o FILE] [--links a,b]|proxy [--listen ADDR]|scan|install|uninstall|status|set-share LINK N|config|doctor|report|speedtest [URL]|daemon> [--json]");
             ExitCode::from(2)
         }
     }
@@ -319,6 +321,11 @@ fn install() -> ExitCode {
         Err(e) => return fail(&format!("install failed: {e}")),
     };
     println!("installed to {}", layout.bin_dir.display());
+    if let Ok(moved) = sr_install::legacy::disable(std::path::Path::new("/")) {
+        for f in moved {
+            println!("moved old script aside: {}", f.display());
+        }
+    }
     systemctl(&["daemon-reload"]);
     systemctl(&["enable", "--now", SERVICE]);
     ExitCode::SUCCESS

@@ -4,6 +4,7 @@
 
 - Proxy: starts with the app; Scan finds a phone proxy on each connection's gateway (SOCKS5 or HTTP) and adds it on one click.
 - Health: one-click fixes (install iproute2 for the detected distro, install or start the service) through polkit, plus Fix everything; Linux checks only on Linux, and non-systemd distros are told how to run the daemon.
+- Health flags the Python version's NetworkManager route scripts (they fight the service) and moves them aside to /etc/smart-routing/legacy; `sr install` does the same. `sr scan` finds a phone proxy from the command line.
 - Removed the Download page; `sr download` stays.
 
 ## Unreleased

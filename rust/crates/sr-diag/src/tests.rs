@@ -16,6 +16,7 @@ fn healthy() -> Facts {
     Facts {
         interfaces: vec![nic("wlan0", true), nic("eth0", true)],
         is_root: true,
+        legacy_scripts: false,
         ip_found: true,
         has_systemd: true,
         service_installed: true,
@@ -70,4 +71,14 @@ fn scrub_leaves_times_and_plain_words_alone() {
         redact::scrub("12:30:45 started v1.2 ok."),
         "12:30:45 started v1.2 ok."
     );
+}
+
+#[test]
+fn old_python_scripts_are_flagged_with_a_fix() {
+    let mut f = healthy();
+    f.legacy_scripts = true;
+    let c = run_checks(&f);
+    let old = c.iter().find(|c| c.name == "Old version").unwrap();
+    assert_eq!(old.level, Level::Fail);
+    assert_eq!(old.action, Some(Fix::DisableLegacy));
 }

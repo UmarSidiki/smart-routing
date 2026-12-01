@@ -2,6 +2,7 @@
 
 pub mod distro;
 pub mod files;
+pub mod legacy;
 
 use std::fs;
 use std::io;
