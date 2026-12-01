@@ -15,6 +15,9 @@ sr-core = { path = "../sr-core" }
 sr-linux = { path = "../sr-linux" }
 sr-daemon = { path = "../sr-daemon" }
 sr-config = { path = "../sr-config" }
+sr-platform = { path = "../sr-platform" }
+sr-dl = { path = "../sr-dl" }
+sr-proxy = { path = "../sr-proxy" }
 eframe = "0.38"
 
 [lints]

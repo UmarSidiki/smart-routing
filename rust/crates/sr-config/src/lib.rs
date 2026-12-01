@@ -170,15 +170,30 @@ impl Config {
     }
 }
 
-/// `$XDG_CONFIG_HOME/smart-routing/config.toml` for users, falling back to the system file.
-pub fn default_path() -> PathBuf {
-    let user = std::env::var_os("XDG_CONFIG_HOME")
+fn user_path() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .map(|d| d.join("smart-routing/config.toml"));
-    match user {
+        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
+        .map(|d| d.join("smart-routing/config.toml"))
+}
+
+/// `$XDG_CONFIG_HOME/smart-routing/config.toml` for users, falling back to the system file.
+pub fn default_path() -> PathBuf {
+    match user_path() {
         Some(p) if p.exists() => p,
         _ => PathBuf::from(SYSTEM_PATH),
+    }
+}
+
+/// Where a program without admin rights should write: the file `default_path` reads if it can
+/// be changed, otherwise the user's own file (which then takes over, because it is read first).
+pub fn save_path() -> PathBuf {
+    let current = default_path();
+    let writable = fs::OpenOptions::new().append(true).open(&current).is_ok();
+    match user_path() {
+        Some(user) if !writable => user,
+        _ => current,
     }
 }
 

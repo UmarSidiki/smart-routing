@@ -1,5 +1,6 @@
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
@@ -45,6 +46,28 @@ impl Proxy {
             thread::spawn(move || {
                 let _ = me.handle(stream);
             });
+        }
+    }
+
+    /// Like `serve`, but returns once `stop` is set (checked every 100 ms).
+    pub fn serve_until(self: &Arc<Self>, listener: TcpListener, stop: &AtomicBool) {
+        if listener.set_nonblocking(true).is_err() {
+            return;
+        }
+        while !stop.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let me = Arc::clone(self);
+                    thread::spawn(move || {
+                        let _ = stream.set_nonblocking(false);
+                        let _ = me.handle(stream);
+                    });
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(100));
+                }
+                Err(_) => thread::sleep(Duration::from_millis(100)),
+            }
         }
     }
 

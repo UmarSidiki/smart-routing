@@ -64,3 +64,7 @@ Status: the macOS and Windows code compiles (`cargo check --target x86_64-apple-
 ```sh
 cargo fmt --all --check && cargo clippy --all-targets && cargo test
 ```
+
+## The window
+
+`smart-routing-gui` has four pages: **Home** (status in plain words, live speed graphs, a card per connection with share and speed cap), **Proxy** (start or stop the local proxy, copy the settings, add phone proxies), **Download** (one file over all links, with progress) and **Settings**. It edits the same `config.toml` the service reads; run `./scripts/dev-run.sh` to open it from the source tree.

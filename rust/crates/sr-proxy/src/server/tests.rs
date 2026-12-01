@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use sr_core::clock::SystemClock;
 use sr_core::scheduler::{LinkState, NicSpec, Settings, V6Mode};
@@ -306,4 +306,33 @@ fn a_dead_ipv6_path_falls_back_to_ipv4() {
     assert_eq!(r[1], socks5::REP_OK);
     roundtrip(&mut c, b"v4 after v6 failed");
     assert_eq!(fake.used.lock().unwrap().values().sum::<usize>(), 1);
+}
+
+#[test]
+fn serve_until_relays_and_then_stops() {
+    let sched = Arc::new(Mutex::new(Scheduler::new(
+        Arc::new(SystemClock::new()),
+        3,
+        Settings::default(),
+    )));
+    let fake = Arc::new(Fake {
+        broken: vec![],
+        resolved: vec![],
+        used: Mutex::default(),
+        dials: AtomicUsize::new(0),
+    });
+    let proxy = Arc::new(Proxy::new(sched, fake, Duration::from_secs(1)));
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let server = thread::spawn(move || proxy.serve_until(l, &flag));
+    // It accepts: a stats request gets an answer.
+    let mut c = TcpStream::connect(addr).unwrap();
+    c.write_all(b"GET /stats HTTP/1.1\r\n\r\n").unwrap();
+    let mut out = String::new();
+    c.read_to_string(&mut out).unwrap();
+    assert!(out.contains("\"links\""), "{out}");
+    stop.store(true, Ordering::Relaxed);
+    server.join().unwrap();
 }

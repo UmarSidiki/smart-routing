@@ -1,63 +1,132 @@
-//! Pure view-model: what the window shows, derived from the engine's last round. No egui here,
-//! so it is unit tested without a display.
+//! Pure presentation logic: wording and number formatting. No egui here, so it is unit tested.
 
 use sr_core::family::Family;
 use sr_core::scheduler::{LinkState, SlotStats};
-use sr_linux::model::RoutePlan;
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Row {
-    pub name: String,
-    pub phone: bool,
-    pub status: &'static str,
-    pub share: u32,
-    pub speed_mbit: f64,
-    pub total_mb: f64,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Good,
+    Warn,
+    Bad,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Headline {
+    pub tone: Tone,
+    pub title: String,
+    pub detail: String,
+}
+
+/// The one-sentence answer shown at the top of Home.
+pub fn headline(stats: &[SlotStats], error: Option<&str>) -> Headline {
+    let say = |tone, title: &str, detail: &str| Headline {
+        tone,
+        title: title.into(),
+        detail: detail.into(),
+    };
+    if let Some(e) = error {
+        return Headline {
+            tone: Tone::Bad,
+            title: "Cannot read your connections".into(),
+            detail: e.into(),
+        };
+    }
+    let present: Vec<_> = stats.iter().filter(|s| s.present).collect();
+    if present.is_empty() {
+        return say(
+            Tone::Bad,
+            "No connections found",
+            "Plug in Ethernet, join a Wi-Fi network or connect a phone.",
+        );
+    }
+    let up = present
+        .iter()
+        .filter(|s| s.state[Family::V4.idx()] == LinkState::Up)
+        .count();
+    match up {
+        0 => say(
+            Tone::Bad,
+            "No connection has internet",
+            "Smart Routing keeps checking and will use a connection as soon as it works.",
+        ),
+        1 => say(
+            Tone::Warn,
+            "Using 1 connection",
+            "Add a second connection (Wi-Fi, a phone, another cable) to share the load.",
+        ),
+        n => Headline {
+            tone: Tone::Good,
+            title: format!("Working: sharing {n} connections"),
+            detail:
+                "New connections are spread across them, and one dropping out does not stop you."
+                    .into(),
+        },
+    }
 }
 
 pub fn status_text(state: LinkState, paused: bool, off: bool) -> &'static str {
     match (off, paused, state) {
-        (true, _, _) => "off",
-        (_, true, _) => "paused: no internet",
-        (_, _, LinkState::Up) => "up",
-        (_, _, LinkState::Down) => "no internet",
-        (_, _, LinkState::Unknown) => "checking",
+        (true, _, _) => "Off",
+        (_, true, _) => "Paused: no internet",
+        (_, _, LinkState::Up) => "Online",
+        (_, _, LinkState::Down) => "No internet",
+        (_, _, LinkState::Unknown) => "Checking…",
     }
 }
 
-pub fn rows(stats: &[SlotStats], plan: &RoutePlan) -> Vec<Row> {
-    let mut rows: Vec<Row> = stats
-        .iter()
-        .filter(|s| s.present)
-        .map(|s| {
-            let paused = plan.paused.contains(&s.name);
-            let share = plan
-                .uplinks
-                .iter()
-                .find(|u| u.name == s.name)
-                .map_or(0, |u| u.weight);
-            Row {
-                name: s.name.clone(),
-                phone: s.phone,
-                status: status_text(
-                    s.state[Family::V4.idx()],
-                    paused,
-                    plan.switched_off.contains(&s.name),
-                ),
-                share,
-                speed_mbit: (s.rate_in + s.rate_out) * 8.0 / 1_000_000.0,
-                total_mb: (s.bytes_in + s.bytes_out) as f64 / 1_000_000.0,
-            }
-        })
-        .collect();
-    rows.sort_by(|a, b| a.name.cmp(&b.name));
-    rows
+pub fn status_tone(state: LinkState, paused: bool, off: bool) -> Option<Tone> {
+    match (off, paused, state) {
+        (true, _, _) => None,
+        (_, true, _) | (_, _, LinkState::Down) => Some(Tone::Bad),
+        (_, _, LinkState::Up) => Some(Tone::Good),
+        (_, _, LinkState::Unknown) => Some(Tone::Warn),
+    }
+}
+
+/// Bytes per second shown as megabits per second, the unit people know from speed tests.
+pub fn mbit(bytes_per_sec: f64) -> f64 {
+    bytes_per_sec * 8.0 / 1_000_000.0
+}
+
+pub fn fmt_rate(bytes_per_sec: f64) -> String {
+    let m = mbit(bytes_per_sec);
+    if m >= 100.0 {
+        format!("{m:.0} Mbit/s")
+    } else if m >= 1.0 {
+        format!("{m:.1} Mbit/s")
+    } else {
+        format!("{:.0} kbit/s", m * 1000.0)
+    }
+}
+
+pub fn fmt_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut v = bytes as f64;
+    let mut u = 0;
+    while v >= 1000.0 && u < UNITS.len() - 1 {
+        v /= 1000.0;
+        u += 1;
+    }
+    if u == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{v:.1} {}", UNITS[u])
+    }
+}
+
+/// The file name a download URL points at, for a default "save as".
+pub fn file_name_from_url(url: &str) -> String {
+    url.split(['?', '#'])
+        .next()
+        .and_then(|u| u.rsplit('/').next())
+        .filter(|n| !n.is_empty() && !n.contains(':'))
+        .unwrap_or("download.bin")
+        .to_owned()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sr_linux::model::Uplink;
 
     fn stat(name: &str, state: LinkState) -> SlotStats {
         SlotStats {
@@ -69,9 +138,9 @@ mod tests {
             active: 0,
             total: 0,
             failed: 0,
-            bytes_in: 1_000_000,
-            bytes_out: 500_000,
-            rate_in: 125_000.0,
+            bytes_in: 0,
+            bytes_out: 0,
+            rate_in: 0.0,
             rate_out: 0.0,
             limit_mbit: 0.0,
             phone: false,
@@ -80,26 +149,45 @@ mod tests {
     }
 
     #[test]
-    fn rows_show_status_share_and_speed() {
-        let plan = RoutePlan {
-            uplinks: vec![Uplink {
-                name: "eno1".into(),
-                gateway: None,
-                weight: 3,
-            }],
-            paused: vec!["wlan0".into()],
-            ..Default::default()
-        };
-        let r = rows(
-            &[stat("wlan0", LinkState::Down), stat("eno1", LinkState::Up)],
-            &plan,
-        );
+    fn headline_tells_the_state_in_plain_words() {
+        assert_eq!(headline(&[], None).tone, Tone::Bad);
+        let one = [stat("a", LinkState::Up), stat("b", LinkState::Down)];
+        assert_eq!(headline(&one, None).title, "Using 1 connection");
+        let two = [stat("a", LinkState::Up), stat("b", LinkState::Up)];
+        let h = headline(&two, None);
         assert_eq!(
-            (r[0].name.as_str(), r[0].status, r[0].share),
-            ("eno1", "up", 3)
+            (h.tone, h.title.as_str()),
+            (Tone::Good, "Working: sharing 2 connections")
         );
-        assert_eq!((r[1].status, r[1].share), ("paused: no internet", 0));
-        assert!((r[0].speed_mbit - 1.0).abs() < 1e-9);
-        assert!((r[0].total_mb - 1.5).abs() < 1e-9);
+        assert_eq!(headline(&two, Some("boom")).detail, "boom");
+        let none = [stat("a", LinkState::Down)];
+        assert_eq!(headline(&none, None).title, "No connection has internet");
+    }
+
+    #[test]
+    fn status_wording_and_tone_agree() {
+        assert_eq!(status_text(LinkState::Up, false, true), "Off");
+        assert_eq!(status_tone(LinkState::Up, false, true), None);
+        assert_eq!(
+            status_text(LinkState::Up, true, false),
+            "Paused: no internet"
+        );
+        assert_eq!(status_tone(LinkState::Up, false, false), Some(Tone::Good));
+    }
+
+    #[test]
+    fn numbers_are_readable() {
+        assert_eq!(fmt_rate(125_000.0), "1.0 Mbit/s");
+        assert_eq!(fmt_rate(12_500.0), "100 kbit/s");
+        assert_eq!(fmt_rate(25_000_000.0), "200 Mbit/s");
+        assert_eq!(fmt_bytes(999), "999 B");
+        assert_eq!(fmt_bytes(1_500_000), "1.5 MB");
+        assert_eq!(fmt_bytes(3_200_000_000), "3.2 GB");
+    }
+
+    #[test]
+    fn file_names_come_from_the_url() {
+        assert_eq!(file_name_from_url("https://x.org/a/b.iso?token=1"), "b.iso");
+        assert_eq!(file_name_from_url("https://x.org/"), "download.bin");
     }
 }

@@ -1,5 +1,4 @@
 use std::fs::OpenOptions;
-use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -10,6 +9,21 @@ use sr_core::download::{backoff, Plan, START_STREAMS_PER_NETWORK};
 use sr_core::limits::{Direction, Limits};
 
 use crate::fetch::{FetchError, Fetcher};
+
+#[cfg(unix)]
+fn write_at(file: &std::fs::File, data: &[u8], offset: u64) -> std::io::Result<()> {
+    std::os::unix::fs::FileExt::write_all_at(file, data, offset)
+}
+
+#[cfg(windows)]
+fn write_at(file: &std::fs::File, mut data: &[u8], mut offset: u64) -> std::io::Result<()> {
+    while !data.is_empty() {
+        let n = std::os::windows::fs::FileExt::seek_write(file, data, offset)?;
+        data = &data[n..];
+        offset += n as u64;
+    }
+    Ok(())
+}
 
 pub struct Options {
     pub streams_per_link: u32,
@@ -77,7 +91,7 @@ impl Shared<'_> {
             return Ok(());
         }
         let mut sink = |offset: u64, data: &[u8]| {
-            if self.file.write_all_at(data, offset).is_err() {
+            if write_at(&self.file, data, offset).is_err() {
                 return false;
             }
             self.per_link[link].fetch_add(data.len() as u64, Ordering::Relaxed);

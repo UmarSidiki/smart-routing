@@ -1,115 +1,119 @@
-use std::sync::mpsc::{self, Receiver};
-use std::sync::Arc;
-use std::thread;
 use std::time::Duration;
 
-use eframe::egui;
-use sr_core::clock::SystemClock;
-use sr_core::scheduler::SlotStats;
-use sr_daemon::engine::Engine;
-use sr_daemon::service;
-use sr_linux::model::RoutePlan;
+use eframe::egui::{self, RichText};
 
-use crate::settings::Settings;
-use crate::view;
+use crate::model::Model;
+use crate::pages::{download, home, proxy, settings};
+use crate::theme;
+use crate::widgets::dot;
 
-struct Snapshot {
-    stats: Vec<SlotStats>,
-    plan: RoutePlan,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Home,
+    Proxy,
+    Download,
+    Settings,
 }
 
-/// Probing blocks for seconds, so the engine runs on its own thread and the UI only reads results.
-fn spawn_worker(ctx: egui::Context) -> Receiver<Snapshot> {
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let mut engine = Engine::new(Arc::new(SystemClock::new()), 1);
-        loop {
-            if let Ok(round) = service::run_once(&mut engine, false) {
-                let snap = Snapshot {
-                    stats: engine
-                        .scheduler
-                        .lock()
-                        .map(|s| s.snapshot())
-                        .unwrap_or_default(),
-                    plan: round.plan,
-                };
-                if tx.send(snap).is_err() {
-                    return;
-                }
-                ctx.request_repaint();
-            }
-            thread::sleep(Duration::from_secs(2));
-            engine.tick(2.0);
-        }
-    });
-    rx
-}
+const NAV: [(Page, &str); 4] = [
+    (Page::Home, "Home"),
+    (Page::Proxy, "Proxy"),
+    (Page::Download, "Download"),
+    (Page::Settings, "Settings"),
+];
 
 pub struct App {
-    rx: Option<Receiver<Snapshot>>,
-    latest: Option<Snapshot>,
-    settings: Settings,
+    model: Option<Model>,
+    page: Page,
+    proxy: proxy::State,
+    download: download::State,
 }
 
 impl App {
     pub fn new() -> Self {
         Self {
-            rx: None,
-            latest: None,
-            settings: Settings::load(),
+            model: None,
+            page: Page::Home,
+            proxy: proxy::State::default(),
+            download: download::State::default(),
         }
+    }
+
+    fn sidebar(&mut self, ui: &mut egui::Ui, proxy_on: bool) {
+        ui.add_space(8.0);
+        ui.label(RichText::new("Smart Routing").size(20.0).strong());
+        ui.label(
+            RichText::new("All your internet, at once")
+                .small()
+                .color(theme::MUTED),
+        );
+        ui.add_space(14.0);
+        for (page, label) in NAV {
+            let selected = self.page == page;
+            let text = RichText::new(label).size(16.0);
+            let button = egui::Button::new(if selected {
+                text.strong().color(theme::ACCENT)
+            } else {
+                text
+            })
+            .fill(if selected {
+                theme::ACCENT.gamma_multiply(0.15)
+            } else {
+                egui::Color32::TRANSPARENT
+            })
+            .stroke(egui::Stroke::NONE);
+            if ui.add_sized([ui.available_width(), 38.0], button).clicked() {
+                self.page = page;
+            }
+        }
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                    .small()
+                    .color(theme::MUTED),
+            );
+            ui.horizontal(|ui| {
+                dot(ui, if proxy_on { theme::GOOD } else { theme::MUTED });
+                ui.label(
+                    RichText::new(if proxy_on {
+                        "Proxy running"
+                    } else {
+                        "Proxy stopped"
+                    })
+                    .small()
+                    .color(theme::MUTED),
+                );
+            });
+        });
     }
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let rx = self
-            .rx
-            .get_or_insert_with(|| spawn_worker(ui.ctx().clone()));
-        while let Ok(s) = rx.try_recv() {
-            self.latest = Some(s);
-        }
-        ui.heading("Smart Routing");
-        let Some(snap) = &self.latest else {
-            ui.label("Looking at your connections…");
-            return;
-        };
-        egui::Grid::new("links")
-            .striped(true)
-            .num_columns(5)
+        let ctx = ui.ctx().clone();
+        let model = self.model.get_or_insert_with(|| Model::new(ctx.clone()));
+        model.refresh();
+        let proxy_on = model.backend.proxy_listen().is_some();
+        egui::Panel::left("nav")
+            .exact_size(190.0)
+            .resizable(false)
+            .frame(egui::Frame::new().fill(theme::SIDEBAR).inner_margin(14))
+            .show(ui, |ui| self.sidebar(ui, proxy_on));
+        let model = self.model.as_mut().expect("created above");
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(theme::BG).inner_margin(24))
             .show(ui, |ui| {
-                for h in [
-                    "Connection",
-                    "Status",
-                    "Share",
-                    "Speed (Mbit/s)",
-                    "Total (MB)",
-                ] {
-                    ui.strong(h);
-                }
-                ui.end_row();
-                for r in view::rows(&snap.stats, &snap.plan) {
-                    ui.label(if r.phone {
-                        format!("{} (phone)", r.name)
-                    } else {
-                        r.name.clone()
+                egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .show(ui, |ui| match self.page {
+                        Page::Home => home::show(ui, model),
+                        Page::Proxy => proxy::show(ui, model, &mut self.proxy),
+                        Page::Download => download::show(ui, model, &mut self.download),
+                        Page::Settings => settings::show(ui, model),
                     });
-                    ui.label(r.status);
-                    ui.label(r.share.to_string());
-                    ui.label(format!("{:.1}", r.speed_mbit));
-                    ui.label(format!("{:.1}", r.total_mb));
-                    ui.end_row();
-                }
             });
-        for w in &snap.plan.warnings {
-            ui.colored_label(egui::Color32::YELLOW, w);
-        }
-        let names: Vec<String> = snap
-            .stats
-            .iter()
-            .filter(|s| s.present)
-            .map(|s| s.name.clone())
-            .collect();
-        egui::CollapsingHeader::new("Settings").show(ui, |ui| self.settings.show(ui, &names));
+        // Rates are redrawn from fresh snapshots; this keeps animations and counters moving.
+        ctx.request_repaint_after(Duration::from_millis(500));
     }
 }
