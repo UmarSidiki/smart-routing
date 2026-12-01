@@ -28,7 +28,7 @@ pub fn show(ui: &mut Ui, m: &mut Model) {
                     muted(ui, format!("Testing {what}… about 6 seconds each"));
                 }
                 Job::Failed(e) => {
-                    ui.colored_label(theme::BAD, e);
+                    ui.colored_label(theme::bad(), e);
                 }
                 _ => {
                     muted(ui, "Uses about 100 MB per connection at most.");
@@ -55,7 +55,7 @@ fn results(ui: &mut Ui, m: &mut Model, report: &Report) {
                 name,
                 r.as_ref().map_err(String::as_str),
                 top,
-                theme::ACCENT,
+                theme::accent(),
             );
         }
         ui.separator();
@@ -64,7 +64,7 @@ fn results(ui: &mut Ui, m: &mut Model, report: &Report) {
             "All together",
             report.combined.as_ref().map_err(String::as_str),
             top,
-            theme::GOOD,
+            theme::good(),
         );
     });
     let speeds: Vec<Option<f64>> = report
@@ -75,7 +75,7 @@ fn results(ui: &mut Ui, m: &mut Model, report: &Report) {
     let shares = suggest_shares(&speeds);
     card(ui, |ui| {
         ui.label(
-            RichText::new("Use these results").font(egui::FontId::new(17.0, theme::semibold())),
+            RichText::new("Use these results").font(egui::FontId::new(14.5, theme::semibold())),
         );
         muted(
             ui,
@@ -91,7 +91,7 @@ fn results(ui: &mut Ui, m: &mut Model, report: &Report) {
             m.store.save();
         }
         if let Some(Ok(t)) = &m.store.message {
-            ui.colored_label(theme::GOOD, t);
+            ui.colored_label(theme::good(), t);
         }
     });
 }
@@ -107,7 +107,7 @@ fn bar(ui: &mut Ui, name: &str, speed: Result<&f64, &str>, top: f64, color: egui
                 let width = (ui.available_width() - 110.0).max(40.0);
                 let (rect, _) =
                     ui.allocate_exact_size(egui::vec2(width, 14.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 7, theme::BG);
+                ui.painter().rect_filled(rect, 7, theme::bg());
                 let fill = egui::Rect::from_min_size(
                     rect.min,
                     egui::vec2(
@@ -119,7 +119,7 @@ fn bar(ui: &mut Ui, name: &str, speed: Result<&f64, &str>, top: f64, color: egui
                 ui.label(format!("{mbit:.1} Mbit/s"));
             }
             Err(e) => {
-                ui.colored_label(theme::BAD, format!("{}  {e}", icons::X_CIRCLE));
+                ui.colored_label(theme::bad(), format!("{}  {e}", icons::X_CIRCLE));
             }
         }
     });

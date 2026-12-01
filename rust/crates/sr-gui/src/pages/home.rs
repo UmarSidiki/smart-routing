@@ -27,10 +27,10 @@ pub fn show(ui: &mut Ui, m: &mut Model) {
     super::welcome::show(ui, m, stats.len());
     hero(ui, m, &stats, &head);
     for w in &warnings {
-        ui.colored_label(theme::WARN, format!("{}  {w}", crate::icons::WARNING));
+        ui.colored_label(theme::warn(), format!("{}  {w}", crate::icons::WARNING));
     }
     ui.add_space(4.0);
-    ui.label(RichText::new("Connections").strong().size(18.0));
+    ui.label(RichText::new("Connections").strong().size(15.0));
 
     let cols = ((ui.available_width() / CARD_MIN_WIDTH).floor() as usize).max(1);
     let width =
@@ -60,8 +60,8 @@ fn hero(ui: &mut Ui, m: &Model, stats: &[SlotStats], head: &view::Headline) {
                 Tone::Warn => crate::icons::WARNING,
                 Tone::Bad => crate::icons::X_CIRCLE,
             };
-            ui.label(RichText::new(icon).size(26.0).color(tone_color(head.tone)));
-            ui.label(RichText::new(&head.title).font(egui::FontId::new(22.0, theme::semibold())));
+            ui.label(RichText::new(icon).size(20.0).color(tone_color(head.tone)));
+            ui.label(RichText::new(&head.title).font(egui::FontId::new(18.0, theme::semibold())));
         });
         muted(ui, head.detail.clone());
         ui.add_space(6.0);
@@ -74,18 +74,18 @@ fn hero(ui: &mut Ui, m: &Model, stats: &[SlotStats], head: &view::Headline) {
             )
         });
         ui.horizontal(|ui| {
-            big_number(ui, "DOWNLOAD", &fmt_rate(down), theme::ACCENT);
+            big_number(ui, "DOWNLOAD", &fmt_rate(down), theme::accent());
             ui.add_space(24.0);
-            big_number(ui, "UPLOAD", &fmt_rate(up), theme::GOOD);
+            big_number(ui, "UPLOAD", &fmt_rate(up), theme::good());
             ui.add_space(24.0);
             big_number(
                 ui,
                 "ONLINE",
                 &format!("{online} of {}", stats.len()),
-                theme::TEXT,
+                theme::text(),
             );
             ui.add_space(24.0);
-            big_number(ui, "MOVED", &fmt_bytes(moved), theme::TEXT);
+            big_number(ui, "MOVED", &fmt_bytes(moved), theme::text());
         });
         if let Some(s) = m.series(TOTAL) {
             let (d, u) = (
@@ -99,12 +99,12 @@ fn hero(ui: &mut Ui, m: &Model, stats: &[SlotStats], head: &view::Headline) {
                     Line {
                         label: "Download",
                         values: &d,
-                        color: theme::ACCENT,
+                        color: theme::accent(),
                     },
                     Line {
                         label: "Upload",
                         values: &u,
-                        color: theme::GOOD,
+                        color: theme::good(),
                     },
                 ],
             );
@@ -117,12 +117,12 @@ fn link_card(ui: &mut Ui, m: &mut Model, s: &SlotStats, paused: bool, off: bool)
     let tone = view::status_tone(state, paused, off);
     card(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(&s.name).size(17.0).strong());
+            ui.label(RichText::new(&s.name).size(14.5).strong());
             if s.phone {
-                pill(ui, "PHONE", theme::ACCENT);
+                pill(ui, "PHONE", theme::accent());
             }
             if s.cooling {
-                pill(ui, "COOLING", theme::WARN);
+                pill(ui, "COOLING", theme::warn());
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 status_badge(ui, tone, view::status_text(state, paused, off));
@@ -130,9 +130,9 @@ fn link_card(ui: &mut Ui, m: &mut Model, s: &SlotStats, paused: bool, off: bool)
         });
         muted(ui, addresses(m, &s.name));
         ui.horizontal(|ui| {
-            big_number(ui, "DOWN", &fmt_rate(s.rate_in), theme::ACCENT);
+            big_number(ui, "DOWN", &fmt_rate(s.rate_in), theme::accent());
             ui.add_space(18.0);
-            big_number(ui, "UP", &fmt_rate(s.rate_out), theme::GOOD);
+            big_number(ui, "UP", &fmt_rate(s.rate_out), theme::good());
         });
         if let Some(h) = m.series(&s.name) {
             let (d, u) = (
@@ -146,12 +146,12 @@ fn link_card(ui: &mut Ui, m: &mut Model, s: &SlotStats, paused: bool, off: bool)
                     Line {
                         label: "Download",
                         values: &d,
-                        color: theme::ACCENT,
+                        color: theme::accent(),
                     },
                     Line {
                         label: "Upload",
                         values: &u,
-                        color: theme::GOOD,
+                        color: theme::good(),
                     },
                 ],
             );

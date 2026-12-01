@@ -9,6 +9,7 @@
 - The Python app moved to the `legacy` branch; `main` is Rust only. CI now runs fmt, clippy and tests on Linux, macOS and Windows.
 
 - Rust GUI, second design pass: Inter and Phosphor icons built in, icon sidebar, status always shown as icon plus word, tinted status card, switches, segmented controls (share Off to 5×, IPv6), filled graphs with a legend and hover readout.
+- Rust GUI: paper-white light mode and carbon dark mode with paper-white text (Settings → Appearance: Auto, Light, Dark), smaller type and tighter spacing.
 - Rust: speed test per connection and all together, with a button that sets shares from the result (`sr speedtest`, Speed test page).
 - Rust: Health page and `sr doctor` / `sr report` (checks with a fix for each, support report with addresses masked); Activity page with desktop alerts for drops, returns and cool-downs; first-run welcome card; USB and Bluetooth phones (`usb*`, `rndis*`, `ipheth*`, `bnep*`) are detected as phone links automatically.
 

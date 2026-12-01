@@ -7,6 +7,7 @@ use crate::model::Model;
 use crate::pages::{activity, download, health, home, proxy, settings, speed};
 use crate::theme;
 use crate::widgets::dot;
+use sr_config::Appearance;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -35,6 +36,7 @@ pub struct App {
     proxy: proxy::State,
     download: download::State,
     health: health::State,
+    themed: bool,
 }
 
 impl App {
@@ -45,16 +47,17 @@ impl App {
             proxy: proxy::State::default(),
             download: download::State::default(),
             health: health::State::default(),
+            themed: false,
         }
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui, proxy_on: bool) {
         ui.add_space(8.0);
-        ui.label(RichText::new("Smart Routing").font(egui::FontId::new(20.0, theme::semibold())));
+        ui.label(RichText::new("Smart Routing").font(egui::FontId::new(17.0, theme::semibold())));
         ui.label(
             RichText::new("All your internet, at once")
                 .small()
-                .color(theme::MUTED),
+                .color(theme::muted()),
         );
         ui.add_space(14.0);
         for (page, icon, label) in NAV {
@@ -67,10 +70,17 @@ impl App {
             ui.label(
                 RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
                     .small()
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
             );
             ui.horizontal(|ui| {
-                dot(ui, if proxy_on { theme::GOOD } else { theme::MUTED });
+                dot(
+                    ui,
+                    if proxy_on {
+                        theme::good()
+                    } else {
+                        theme::muted()
+                    },
+                );
                 ui.label(
                     RichText::new(if proxy_on {
                         "Proxy running"
@@ -78,27 +88,49 @@ impl App {
                         "Proxy stopped"
                     })
                     .small()
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
                 );
             });
         });
     }
 }
 
+impl App {
+    /// Follow the chosen appearance (or the desktop) and repaint colors when it flips.
+    fn sync_theme(&mut self, ctx: &egui::Context) {
+        let wanted = self
+            .model
+            .as_ref()
+            .map_or(Appearance::Auto, |m| m.store.config.appearance);
+        ctx.set_theme(match wanted {
+            Appearance::Auto => egui::ThemePreference::System,
+            Appearance::Light => egui::ThemePreference::Light,
+            Appearance::Dark => egui::ThemePreference::Dark,
+        });
+        let dark = ctx.theme() == egui::Theme::Dark;
+        if dark != theme::is_dark() || !self.themed {
+            theme::set_dark(dark);
+            theme::apply_colors(ctx);
+            self.themed = true;
+        }
+    }
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.sync_theme(&ctx);
         let model = self.model.get_or_insert_with(|| Model::new(ctx.clone()));
         model.refresh();
         let proxy_on = model.backend.proxy_listen().is_some();
         egui::Panel::left("nav")
-            .exact_size(200.0)
+            .exact_size(184.0)
             .resizable(false)
-            .frame(egui::Frame::new().fill(theme::SIDEBAR).inner_margin(14))
+            .frame(egui::Frame::new().fill(theme::sidebar()).inner_margin(12))
             .show(ui, |ui| self.sidebar(ui, proxy_on));
         let model = self.model.as_mut().expect("created above");
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(theme::BG).inner_margin(24))
+            .frame(egui::Frame::new().fill(theme::bg()).inner_margin(18))
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink(false)
@@ -132,15 +164,19 @@ fn start_page() -> Page {
 /// A sidebar entry: icon and label left-aligned, tinted when selected or hovered.
 fn nav_item(ui: &mut egui::Ui, icon: &str, label: &str, selected: bool) -> bool {
     let (rect, resp) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::click());
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::click());
     let fill = if selected {
-        theme::ACCENT.gamma_multiply(0.16)
+        theme::accent().gamma_multiply(0.16)
     } else if resp.hovered() {
-        theme::CARD
+        theme::card()
     } else {
         egui::Color32::TRANSPARENT
     };
-    let color = if selected { theme::ACCENT } else { theme::TEXT };
+    let color = if selected {
+        theme::accent()
+    } else {
+        theme::text()
+    };
     let painter = ui.painter();
     painter.rect_filled(rect, 8, fill);
     painter.text(
@@ -155,7 +191,7 @@ fn nav_item(ui: &mut egui::Ui, icon: &str, label: &str, selected: bool) -> bool 
         egui::Align2::LEFT_CENTER,
         label,
         egui::FontId::new(
-            15.0,
+            13.5,
             if selected {
                 theme::semibold()
             } else {

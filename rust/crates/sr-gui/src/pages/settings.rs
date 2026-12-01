@@ -1,5 +1,5 @@
 use eframe::egui::{self, RichText, Ui};
-use sr_config::Ipv6;
+use sr_config::{Appearance, Ipv6};
 
 use super::title;
 use crate::model::Model;
@@ -35,6 +35,19 @@ pub fn show(ui: &mut Ui, m: &mut Model) {
             "Tell me when a connection drops, comes back or needs to cool down.",
         );
         ui.horizontal(|ui| {
+            ui.label("Appearance");
+            segmented(
+                ui,
+                &mut c.appearance,
+                &[
+                    (Appearance::Auto, "Auto"),
+                    (Appearance::Light, "Light"),
+                    (Appearance::Dark, "Dark"),
+                ],
+            );
+            muted(ui, "Auto follows your desktop.");
+        });
+        ui.horizontal(|ui| {
             ui.label("IPv6");
             segmented(
                 ui,
@@ -61,17 +74,17 @@ pub fn show(ui: &mut Ui, m: &mut Model) {
                 m.store.save();
             }
             match &m.store.message {
-                Some(Ok(t)) => ui.colored_label(theme::GOOD, t),
-                Some(Err(t)) => ui.colored_label(theme::BAD, t),
+                Some(Ok(t)) => ui.colored_label(theme::good(), t),
+                Some(Err(t)) => ui.colored_label(theme::bad(), t),
                 None => ui.label(
                     RichText::new(format!("File: {}", m.store.path().display()))
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                 ),
             };
         });
     });
     card(ui, |ui| {
-        ui.label(RichText::new("About").size(18.0).strong());
+        ui.label(RichText::new("About").size(15.0).strong());
         muted(ui, format!("Smart Routing {}", env!("CARGO_PKG_VERSION")));
         muted(
             ui,

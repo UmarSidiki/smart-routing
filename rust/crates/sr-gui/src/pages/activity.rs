@@ -23,13 +23,13 @@ pub fn show(ui: &mut Ui, m: &mut Model) {
         }
         for e in m.feed.events.iter().rev() {
             let (icon, color) = match e.kind {
-                Kind::Info => (icons::PLUS, theme::ACCENT),
-                Kind::Good => (icons::CHECK_CIRCLE, theme::GOOD),
-                Kind::Warn => (icons::WARNING, theme::WARN),
-                Kind::Bad => (icons::X_CIRCLE, theme::BAD),
+                Kind::Info => (icons::PLUS, theme::accent()),
+                Kind::Good => (icons::CHECK_CIRCLE, theme::good()),
+                Kind::Warn => (icons::WARNING, theme::warn()),
+                Kind::Bad => (icons::X_CIRCLE, theme::bad()),
             };
             ui.horizontal(|ui| {
-                ui.label(RichText::new(&e.at).monospace().color(theme::MUTED));
+                ui.label(RichText::new(&e.at).monospace().color(theme::muted()));
                 ui.label(RichText::new(icon).color(color));
                 ui.label(&e.text);
             });
@@ -43,7 +43,7 @@ pub fn show(ui: &mut Ui, m: &mut Model) {
                     RichText::new(h.log.trim())
                         .monospace()
                         .small()
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                 );
             });
         }

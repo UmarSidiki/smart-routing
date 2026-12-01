@@ -57,6 +57,16 @@ impl Default for LinkConfig {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Appearance {
+    /// Follow the desktop's light or dark setting.
+    #[default]
+    Auto,
+    Light,
+    Dark,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -74,6 +84,7 @@ pub struct Config {
     pub setup_done: bool,
     /// Desktop notifications when a connection drops, returns or cools down.
     pub notifications: bool,
+    pub appearance: Appearance,
 }
 
 impl Default for Config {
@@ -90,6 +101,7 @@ impl Default for Config {
             proxies: Vec::new(),
             setup_done: false,
             notifications: true,
+            appearance: Appearance::Auto,
         }
     }
 }

@@ -14,7 +14,7 @@ pub fn show(ui: &mut Ui, m: &mut Model, connections: usize) {
     card(ui, |ui| {
         ui.label(
             RichText::new("Welcome to Smart Routing")
-                .font(egui::FontId::new(20.0, theme::semibold())),
+                .font(egui::FontId::new(17.0, theme::semibold())),
         );
         muted(ui, "It uses all your internet connections at once, so downloads and browsing get faster and one dropped connection does not stop you.");
         ui.add_space(4.0);
@@ -49,15 +49,15 @@ pub fn show(ui: &mut Ui, m: &mut Model, connections: usize) {
 fn step(ui: &mut Ui, done: bool, title: &str, help: &str) {
     ui.horizontal(|ui| {
         let (icon, color) = if done {
-            (icons::CHECK_CIRCLE, theme::GOOD)
+            (icons::CHECK_CIRCLE, theme::good())
         } else {
-            (icons::PLUS, theme::MUTED)
+            (icons::PLUS, theme::muted())
         };
-        ui.label(RichText::new(icon).size(18.0).color(color));
+        ui.label(RichText::new(icon).size(15.0).color(color));
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             ui.label(RichText::new(title).strong());
-            ui.label(RichText::new(help).small().color(theme::MUTED));
+            ui.label(RichText::new(help).small().color(theme::muted()));
         });
     });
 }

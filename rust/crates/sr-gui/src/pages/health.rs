@@ -46,18 +46,18 @@ pub fn show(ui: &mut Ui, m: &mut Model, st: &mut State) {
     card(ui, |ui| {
         for c in &health.checks {
             let (icon, color) = match c.level {
-                Level::Ok => (icons::CHECK_CIRCLE, theme::GOOD),
-                Level::Warn => (icons::WARNING, theme::WARN),
-                Level::Fail => (icons::X_CIRCLE, theme::BAD),
+                Level::Ok => (icons::CHECK_CIRCLE, theme::good()),
+                Level::Warn => (icons::WARNING, theme::warn()),
+                Level::Fail => (icons::X_CIRCLE, theme::bad()),
             };
             ui.horizontal(|ui| {
-                ui.label(RichText::new(icon).size(18.0).color(color));
+                ui.label(RichText::new(icon).size(15.0).color(color));
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.label(
-                        RichText::new(c.name).font(egui::FontId::new(15.0, theme::semibold())),
+                        RichText::new(c.name).font(egui::FontId::new(13.5, theme::semibold())),
                     );
-                    ui.label(RichText::new(&c.detail).color(theme::MUTED));
+                    ui.label(RichText::new(&c.detail).color(theme::muted()));
                     if !c.fix.is_empty() {
                         ui.label(RichText::new(format!("Fix: {}", c.fix)).color(color));
                     }
@@ -68,7 +68,7 @@ pub fn show(ui: &mut Ui, m: &mut Model, st: &mut State) {
     });
     let report = sr_diag::report(&health.facts, &health.checks, &health.log);
     card(ui, |ui| {
-        ui.label(RichText::new("Support report").font(egui::FontId::new(17.0, theme::semibold())));
+        ui.label(RichText::new("Support report").font(egui::FontId::new(14.5, theme::semibold())));
         muted(
             ui,
             "Checks, connections and the recent log. Addresses are masked, so it is safe to share.",
@@ -89,8 +89,8 @@ pub fn show(ui: &mut Ui, m: &mut Model, st: &mut State) {
             }
         });
         match &st.saved {
-            Some(Ok(t)) => ui.colored_label(theme::GOOD, t),
-            Some(Err(t)) => ui.colored_label(theme::BAD, t),
+            Some(Ok(t)) => ui.colored_label(theme::good(), t),
+            Some(Err(t)) => ui.colored_label(theme::bad(), t),
             None => ui.label(""),
         };
     });

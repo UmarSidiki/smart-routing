@@ -38,12 +38,12 @@ fn server_card(ui: &mut Ui, m: &mut Model, st: &mut State) {
             dot(
                 ui,
                 if running.is_some() {
-                    theme::GOOD
+                    theme::good()
                 } else {
-                    theme::MUTED
+                    theme::muted()
                 },
             );
-            ui.label(RichText::new("Local proxy").size(18.0).strong());
+            ui.label(RichText::new("Local proxy").size(15.0).strong());
             pill(
                 ui,
                 if running.is_some() {
@@ -52,9 +52,9 @@ fn server_card(ui: &mut Ui, m: &mut Model, st: &mut State) {
                     "STOPPED"
                 },
                 if running.is_some() {
-                    theme::GOOD
+                    theme::good()
                 } else {
-                    theme::MUTED
+                    theme::muted()
                 },
             );
         });
@@ -79,7 +79,7 @@ fn server_card(ui: &mut Ui, m: &mut Model, st: &mut State) {
             }
         });
         if let Some(e) = &st.error {
-            ui.colored_label(theme::BAD, e);
+            ui.colored_label(theme::bad(), e);
         }
     });
 }
@@ -91,7 +91,7 @@ fn usage_card(ui: &mut Ui, m: &Model) {
         .unwrap_or(&m.store.config.proxy_listen)
         .to_owned();
     card(ui, |ui| {
-        ui.label(RichText::new("How to use it").size(18.0).strong());
+        ui.label(RichText::new("How to use it").size(15.0).strong());
         muted(
             ui,
             "Browsers: set a SOCKS5 proxy with this address and tick \"Proxy DNS\". Every new tab then uses all links.",
@@ -108,7 +108,7 @@ fn usage_card(ui: &mut Ui, m: &Model) {
             ui.horizontal(|ui| {
                 ui.add_sized(
                     [110.0, 20.0],
-                    egui::Label::new(RichText::new(label).color(theme::MUTED)),
+                    egui::Label::new(RichText::new(label).color(theme::muted())),
                 );
                 ui.label(RichText::new(&text).monospace());
                 if ui.small_button("Copy").clicked() {
@@ -123,7 +123,7 @@ fn phones_card(ui: &mut Ui, m: &mut Model, st: &mut State) {
     card(ui, |ui| {
         ui.label(
             RichText::new("Phone and other upstream proxies")
-                .size(18.0)
+                .size(15.0)
                 .strong(),
         );
         muted(
@@ -133,7 +133,7 @@ fn phones_card(ui: &mut Ui, m: &mut Model, st: &mut State) {
         let mut remove = None;
         for (i, p) in m.store.config.proxies.iter().enumerate() {
             ui.horizontal(|ui| {
-                pill(ui, "PHONE", theme::ACCENT);
+                pill(ui, "PHONE", theme::accent());
                 ui.label(RichText::new(&p.name).strong());
                 muted(ui, format!("{:?} · {}", p.kind, p.addr));
                 if ui.small_button("Remove").clicked() {
@@ -183,7 +183,7 @@ fn phones_card(ui: &mut Ui, m: &mut Model, st: &mut State) {
             }
         });
         if let Some(e) = &st.form_error {
-            ui.colored_label(theme::BAD, e);
+            ui.colored_label(theme::bad(), e);
         }
     });
 }

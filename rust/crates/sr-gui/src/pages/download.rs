@@ -135,9 +135,9 @@ fn progress(ui: &mut Ui, state: &DownloadState) {
         } => card(ui, |ui| {
             ui.label(
                 RichText::new("Download finished")
-                    .size(18.0)
+                    .size(15.0)
                     .strong()
-                    .color(theme::GOOD),
+                    .color(theme::good()),
             );
             muted(
                 ui,
@@ -156,9 +156,9 @@ fn progress(ui: &mut Ui, state: &DownloadState) {
         DownloadState::Failed(e) => card(ui, |ui| {
             ui.label(
                 RichText::new("Download failed")
-                    .size(18.0)
+                    .size(15.0)
                     .strong()
-                    .color(theme::BAD),
+                    .color(theme::bad()),
             );
             ui.label(e);
         }),
