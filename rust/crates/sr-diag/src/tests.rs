@@ -18,6 +18,7 @@ fn healthy() -> Facts {
         interfaces: vec![nic("wlan0", true), nic("eth0", true)],
         is_root: true,
         legacy_scripts: false,
+        legacy_service: false,
         ip_found: true,
         has_systemd: true,
         service_installed: true,
@@ -99,6 +100,52 @@ fn a_different_service_version_is_a_warning() {
     let ver = c.iter().find(|c| c.name == "Service version").unwrap();
     assert_eq!(ver.level, Level::Warn);
     assert!(ver.detail.contains("0.0.9"));
+    assert_eq!(ver.action, Some(Fix::InstallService));
+}
+
+#[test]
+fn an_old_service_is_flagged_with_an_install_fix() {
+    let mut f = healthy();
+    f.legacy_service = true;
+    let c = run_checks(&f);
+    let old = c.iter().find(|c| c.name == "Old service").unwrap();
+    assert_eq!(old.level, Level::Fail);
+    assert_eq!(old.action, Some(Fix::InstallService));
+}
+
+#[test]
+fn a_missing_vpn_adapter_offers_a_restart() {
+    let mut f = healthy();
+    f.vpn_mode = true;
+    let c = run_checks(&f);
+    let vpn = c.iter().find(|c| c.name == "VPN adapter").unwrap();
+    assert_eq!(vpn.level, Level::Fail);
+    assert_eq!(vpn.action, Some(Fix::RestartService));
+}
+
+#[test]
+fn every_problem_has_an_automatic_action_or_manual_instruction() {
+    let mut f = healthy();
+    f.legacy_scripts = true;
+    f.legacy_service = true;
+    f.ip_found = false;
+    f.is_root = false;
+    f.service_active = Some(false);
+    f.config_found = false;
+    f.vpn_mode = true;
+    f.version = "0.3.0".into();
+    f.service_version = Some("0.2.0".into());
+    f.hash_v4 = Some("0".into());
+    let c = run_checks(&f);
+    for check in &c {
+        if check.level != Level::Ok {
+            assert!(
+                check.action.is_some() || !check.fix.is_empty(),
+                "{} has no way forward",
+                check.name
+            );
+        }
+    }
 }
 
 #[test]
@@ -125,6 +172,7 @@ fn multipath_hashing_off_is_a_warning() {
     let hash = c.iter().find(|c| c.name == "Multipath hashing").unwrap();
     assert_eq!(hash.level, Level::Warn);
     assert!(hash.detail.starts_with("Off"));
+    assert_eq!(hash.action, Some(Fix::RestartService));
 }
 
 #[test]

@@ -70,6 +70,12 @@ pub trait Fetcher: Send + Sync {
         expected: Option<&Meta>,
         sink: Sink,
     ) -> Result<(), FetchError>;
+
+    /// Read the start of the file as one plain response, with no `Range` header. Some servers
+    /// (Cloudflare's speed endpoint among them) reject a huge range but stream a normal GET.
+    fn stream(&self, link: usize, url: &str, sink: Sink) -> Result<(), FetchError> {
+        self.get_range(link, url, 0, 1 << 40, None, sink)
+    }
 }
 
 /// reqwest clients, each bound to one network interface with `SO_BINDTODEVICE`.
@@ -266,6 +272,32 @@ impl Fetcher for HttpFetcher {
             pos += take as u64;
         }
         Ok(())
+    }
+
+    fn stream(&self, link: usize, url: &str, sink: Sink) -> Result<(), FetchError> {
+        let mut resp = self
+            .client(link)?
+            .get(url)
+            .send()
+            .map_err(|e| FetchError::msg(e.to_string()))?;
+        if !resp.status().is_success() {
+            return Err(status_error(resp.status(), retry_after(&resp)));
+        }
+        let mut buf = vec![0u8; 64 << 10];
+        let mut pos = 0u64;
+        loop {
+            let n = resp
+                .read(&mut buf)
+                .map_err(|e| FetchError::msg(e.to_string()))?;
+            if n == 0 {
+                return Ok(());
+            }
+            let start = pos;
+            pos += n as u64;
+            if !sink(start, &buf[..n]) {
+                return Ok(());
+            }
+        }
     }
 }
 

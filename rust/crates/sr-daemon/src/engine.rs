@@ -27,6 +27,8 @@ pub struct Engine {
     pub v6: V6Mode,
     /// Connections whose data allowance is used up: listed, but no new flows.
     pub blocked: HashSet<String>,
+    /// Phone proxies whose quick health check failed three times.
+    pub paused_proxies: HashSet<String>,
     /// Off, Route or VPN. Off removes our routes and leaves normal routing.
     pub mode: SharingMode,
     last_commands: Option<Vec<Vec<String>>>,
@@ -41,6 +43,8 @@ pub struct Round {
     pub identity: Identity,
     /// The adapters this round saw.
     pub interfaces: Vec<Interface>,
+    /// The phone proxies with their resolved addresses for this round.
+    pub proxies: Vec<sr_config::ProxyConfig>,
 }
 
 /// Share 0 means the person switched the connection off: it stays listed but carries nothing.
@@ -69,6 +73,7 @@ impl Engine {
             proxies: Vec::new(),
             v6: V6Mode::Auto,
             blocked: HashSet::new(),
+            paused_proxies: HashSet::new(),
             // Before a config is read, behave like today: route mode.
             mode: SharingMode::Route,
             last_commands: None,
@@ -104,7 +109,9 @@ impl Engine {
                 NicSpec {
                     index: 1000 + n as u32,
                     weight: share.max(1) as f64,
-                    usable: share > 0 && !self.blocked.contains(&p.name),
+                    usable: share > 0
+                        && !self.blocked.contains(&p.name)
+                        && !self.paused_proxies.contains(&p.name),
                     ..p.clone()
                 }
             }))
@@ -166,6 +173,16 @@ impl Engine {
             changed,
             identity: Identity::default(),
             interfaces: interfaces.to_vec(),
+            proxies: Vec::new(),
+        }
+    }
+
+    /// Pause or resume a phone proxy after the service's quick health check.
+    pub fn pause_proxy(&mut self, name: &str, paused: bool) {
+        if paused {
+            self.paused_proxies.insert(name.to_owned());
+        } else {
+            self.paused_proxies.remove(name);
         }
     }
 

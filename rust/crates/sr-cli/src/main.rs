@@ -47,7 +47,7 @@ fn main() -> ExitCode {
         Some("set-share") => set_share(&args),
         Some("config") => show_config(),
         Some("apps") => apps(),
-        Some("doctor") => diag::doctor(),
+        Some("doctor") => diag::doctor(flag("--fix")),
         Some("report") => diag::report(),
         Some("scan") => diag::scan(),
         Some("disable-legacy") => diag::disable_legacy(),
@@ -56,13 +56,14 @@ fn main() -> ExitCode {
                 .skip(1)
                 .find(|a| a.starts_with("http"))
                 .map(String::as_str),
+            value_of(&args, "--links"),
         ),
         Some("daemon") => match service::run_forever(&|m| eprintln!("smart-routing: {m}")) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => fail(&e),
         },
         _ => {
-            eprintln!("usage: sr <links|plan|apply [--dry-run]|download URL [-o FILE] [--links a,b]|proxy [--listen ADDR]|on|off|mode vpn|routes|scan|install|uninstall|cleanup|status|set-share LINK N|config|apps|doctor|report|speedtest [URL]|daemon> [--json]");
+            eprintln!("usage: sr <links|plan|apply [--dry-run]|download URL [-o FILE] [--links a,b]|proxy [--listen ADDR]|on|off|mode vpn|routes|scan|install|uninstall|cleanup|status|set-share LINK N|config|apps|doctor [--fix]|report|speedtest [URL] [--links a,b]|daemon> [--json]");
             ExitCode::from(2)
         }
     }
@@ -268,7 +269,7 @@ fn print_snapshot(snap: &sr_api::Snapshot, json: bool) -> ExitCode {
         eprintln!("warning: {e}");
     }
     println!(
-        "{:<12} {:<10} {:<8} {:>7} {:>8} {:>6}  SERVICE",
+        "{:<12} {:<10} {:<8} {:>7} {:>8} {:>6}  USE",
         "LINK", "NAME", "STATE", "WEIGHT", "LIMIT", "FLOWS"
     );
     for s in snap.stats.iter().filter(|s| s.present) {
@@ -482,14 +483,26 @@ fn install() -> ExitCode {
         Some(d) => d,
         None => return fail("cannot locate the running binary"),
     };
-    let user = std::env::var("SUDO_UID")
+    let uid = std::env::var("SUDO_UID")
         .or_else(|_| std::env::var("PKEXEC_UID"))
         .ok()
         .and_then(|u| u.parse::<u32>().ok());
-    let layout = match install(std::path::Path::new("/"), &from, user) {
+    let user = std::env::var("SUDO_USER").ok().filter(|u| u != "root");
+    let user_config = uid
+        .and_then(home_of)
+        .map(|home| home.join(".config/smart-routing/config.toml"));
+    let layout = match install(
+        std::path::Path::new("/"),
+        &from,
+        uid,
+        user_config.as_deref(),
+    ) {
         Ok(l) => l,
         Err(e) => return fail(&format!("install failed: {e}")),
     };
+    if let Some(name) = &user {
+        println!("settings from {name}'s own config are used on first install");
+    }
     println!("installed to {}", layout.bin_dir.display());
     if let Ok(moved) = sr_install::legacy::disable(std::path::Path::new("/")) {
         for f in moved {
@@ -497,7 +510,9 @@ fn install() -> ExitCode {
         }
     }
     systemctl(&["daemon-reload"]);
-    systemctl(&["enable", "--now", SERVICE]);
+    systemctl(&["enable", SERVICE]);
+    // Restart, not just enable: an older daemon may already hold the unit's name.
+    systemctl(&["restart", SERVICE]);
     ExitCode::SUCCESS
 }
 
@@ -528,6 +543,23 @@ fn systemctl(args: &[&str]) {
             args.join(" ")
         ),
     }
+}
+
+/// The home directory of a uid from /etc/passwd, for migrating a user's settings.
+fn home_of(uid: u32) -> Option<std::path::PathBuf> {
+    std::fs::read_to_string("/etc/passwd")
+        .ok()?
+        .lines()
+        .find_map(|line| {
+            let mut fields = line.split(':');
+            let _name = fields.next()?;
+            let _password = fields.next()?;
+            let id = fields.next()?.parse::<u32>().ok()?;
+            let _gid = fields.next()?;
+            let _gecos = fields.next()?;
+            let home = fields.next()?;
+            (id == uid && !home.is_empty()).then(|| std::path::PathBuf::from(home))
+        })
 }
 
 fn host_links() -> Vec<sr_linux::model::Interface> {

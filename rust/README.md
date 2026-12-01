@@ -36,8 +36,8 @@ sr apps                        # app rules
 sr proxy                       # SOCKS5 + HTTP on 127.0.0.1:1080, no root
 sr download URL [--links a,b]  # one file over all links at once
 sr set-share wlan0 3           # 0 turns a link off
-sr speedtest                   # each link, then all together
-sr doctor                      # checks, with a fix for each
+sr speedtest [URL] [--links a,b] # each link, then all together
+sr doctor [--fix]              # checks, what to do, and apply the automatic fixes
 sr report                      # support report, addresses masked
 sr config                      # print the config
 sudo sr cleanup                # remove our routes/adapters, restore kernel settings
@@ -98,6 +98,6 @@ cd .. && ./scripts/test.sh     # fmt, clippy -D warnings, tests
 
 ## The window
 
-`smart-routing-gui` has seven pages: **Home** (status in plain words, live graphs, a card per connection with its name, colour, Use switch, share, speed cap and allowance), **Apps** (per-app connection rules, backup and cap), **Proxy** (starts with the app; copy the settings, add a phone proxy by address or trusted network, press Scan to find one), **Speed test** (each link, then all together, then set shares from the result), **Health** (checks with one-click fixes, version match, VPN adapter and kernel settings; copy or save a masked support report), **Activity** (what changed, with All/Problems/Phone filters) and **Settings** (mode, switches, IPv6, appearance; changes save at once). With the service running the window reads and writes through its control socket; without it, the window runs the proxy itself over the user's config.
+`smart-routing-gui` has seven pages: **Home** (status in plain words, live graphs, a card per connection with its name, colour, Use switch, share, speed cap and allowance), **Apps** (per-app connection rules, backup and cap), **Proxy** (starts with the app; copy the settings, add a phone proxy by address or trusted network, press Scan to find one), **Speed test** (each link, then all together, then set shares from the result), **Health** (checks with a **Fix automatically** button and a What-to-do line for each problem, version match, VPN adapter and kernel settings; copy or save a masked support report), **Activity** (what changed, with All/Problems/Phone filters) and **Settings** (mode, switches, IPv6, appearance; changes save at once). With the service running the window reads and writes through its control socket; without it, the window runs the proxy itself over the user's config.
 
 `smart-routing-gui --page health` opens a page directly (names: home, apps, proxy, speed-test, health, activity, settings). `./scripts/dev-run.sh` opens it from the source tree.

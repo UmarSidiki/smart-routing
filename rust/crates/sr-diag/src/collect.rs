@@ -40,6 +40,11 @@ fn secrets() -> Vec<String> {
     out
 }
 
+fn legacy_service(layout: &sr_install::Layout) -> bool {
+    let text = std::fs::read_to_string(&layout.unit).unwrap_or_default();
+    text.contains("smart-routing daemon") || text.contains("/usr/lib/smart-routing")
+}
+
 pub fn facts(interfaces: Vec<sr_linux::model::Interface>, is_root: bool) -> Facts {
     let layout = sr_install::Layout::new(Path::new("/"));
     let (hash_v4, hash_v6) = sr_linux::sysctl::hash_policies(Path::new("/"));
@@ -47,6 +52,7 @@ pub fn facts(interfaces: Vec<sr_linux::model::Interface>, is_root: bool) -> Fact
         interfaces,
         is_root,
         legacy_scripts: !sr_install::legacy::find(std::path::Path::new("/")).is_empty(),
+        legacy_service: legacy_service(&layout),
         ip_found: sr_install::distro::ip_installed(),
         has_systemd: std::path::Path::new("/run/systemd/system").exists(),
         service_installed: layout.unit.exists(),

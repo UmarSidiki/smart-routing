@@ -63,7 +63,7 @@ Packages for AUR, `.deb`, `.rpm` and Flatpak are not available yet; see [Packagi
 3. Open **Speed test**, press **Run speed test**, then **Set shares from this test**.
 4. For browsers and apps, open **Proxy**, press **Start**, and point them at `127.0.0.1:1080`.
 
-![Settings](docs/images/settings.png)
+![Apps in the window](docs/images/apps.png)
 
 ## From a terminal
 
@@ -106,7 +106,7 @@ Joining a trusted network turns the proxy on when it answers at that network's g
 
 ## If something is wrong
 
-- Open **Health** in the app, or run `sr doctor`. Each problem comes with the command that fixes it.
+- Open **Health** in the app, or run `sr doctor`. Every problem has a **What to do** line, and anything the app can fix itself has a **Fix automatically** button (or `sr doctor --fix`).
 - Read [Troubleshooting](docs/troubleshooting.md).
 - To report a bug, run `sr report` and paste the result. It masks IPv4, IPv6 and MAC addresses.
 
@@ -140,6 +140,7 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md). The words this project uses are i
 | [Packaging](docs/packaging.md) | distribution packages |
 | [Rust workspace](rust/README.md) | crate map, build, config |
 | [Changelog](CHANGELOG.md) | what changed |
+| [Screenshots](docs/images) | Home dark/light, Apps, Proxy, Settings, Health |
 
 ## Credits and license
 

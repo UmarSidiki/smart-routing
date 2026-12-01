@@ -94,6 +94,9 @@ pub struct ProxyConfig {
     pub addr: Option<std::net::SocketAddr>,
     pub user: Option<String>,
     pub pass: Option<String>,
+    /// The adapter this proxy is reached over, filled in each round. Never written to the file.
+    #[serde(skip)]
+    pub via: Option<String>,
 }
 
 fn default_proxy_port() -> u16 {
@@ -178,7 +181,9 @@ pub struct Config {
     /// How apps reach the engine: off, kernel routes or the local VPN adapter.
     pub mode: SharingMode,
     pub links: BTreeMap<String, LinkConfig>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub proxies: Vec<ProxyConfig>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub apps: Vec<AppRule>,
     /// The first-run welcome has been dismissed.
     pub setup_done: bool,

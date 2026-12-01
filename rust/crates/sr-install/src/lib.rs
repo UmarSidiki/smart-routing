@@ -54,8 +54,15 @@ fn write(path: &Path, text: &str, mode: u32) -> io::Result<()> {
 
 /// Copy the binaries found in `from`, write the unit, desktop entry and (never overwriting) config.
 /// The GUI binary is optional so a headless build still installs. `user` is the person who ran
-/// `sr install`; they may change settings without root through the control socket.
-pub fn install(root: &Path, from: &Path, user: Option<u32>) -> io::Result<Layout> {
+/// `sr install`; they may change settings without root through the control socket. When the
+/// system config does not exist yet and `user_config` does, that file is moved into place so the
+/// service starts with the settings the window already had.
+pub fn install(
+    root: &Path,
+    from: &Path,
+    user: Option<u32>,
+    user_config: Option<&Path>,
+) -> io::Result<Layout> {
     let layout = Layout::new(root);
     fs::create_dir_all(&layout.bin_dir)?;
     for name in BINARIES {
@@ -77,9 +84,12 @@ pub fn install(root: &Path, from: &Path, user: Option<u32>) -> io::Result<Layout
     write(&layout.unit, &files::systemd_unit(bin), 0o644)?;
     write(&layout.desktop, &files::desktop_entry(bin), 0o644)?;
     if !layout.config.exists() {
-        let text = sr_config::Config::default()
-            .to_toml()
-            .map_err(io::Error::other)?;
+        let text = match user_config.filter(|p| p.is_file()) {
+            Some(path) => fs::read_to_string(path)?,
+            None => sr_config::Config::default()
+                .to_toml()
+                .map_err(io::Error::other)?,
+        };
         write(&layout.config, &text, 0o600)?;
     }
     if let Some(uid) = user.filter(|u| *u != 0) {
@@ -119,14 +129,14 @@ mod tests {
     fn install_places_files_and_keeps_existing_config() {
         let (root, from) = (temp("root"), temp("from"));
         fs::write(from.join("sr"), "bin").unwrap();
-        let layout = install(&root, &from, None).unwrap();
+        let layout = install(&root, &from, None, None).unwrap();
         assert!(layout.bin_dir.join("sr").exists());
         assert!(!layout.bin_dir.join("smart-routing-gui").exists());
         let unit = fs::read_to_string(&layout.unit).unwrap();
         assert!(unit.contains("ExecStart=/usr/local/bin/sr daemon"));
         assert!(unit.contains("ExecStopPost=/usr/local/bin/sr cleanup"));
         fs::write(&layout.config, "ipv6 = \"off\"\n").unwrap();
-        install(&root, &from, None).unwrap();
+        install(&root, &from, None, None).unwrap();
         assert_eq!(
             fs::read_to_string(&layout.config).unwrap(),
             "ipv6 = \"off\"\n"
@@ -143,10 +153,25 @@ mod tests {
     }
 
     #[test]
+    fn first_install_takes_the_users_own_settings() {
+        let (root, from) = (temp("root-mig"), temp("from-mig"));
+        fs::write(from.join("sr"), "bin").unwrap();
+        let user_config = from.join("user-config.toml");
+        fs::write(&user_config, "ipv6 = \"off\"\n").unwrap();
+        let layout = install(&root, &from, Some(1000), Some(&user_config)).unwrap();
+        assert_eq!(
+            fs::read_to_string(&layout.config).unwrap(),
+            "ipv6 = \"off\"\n"
+        );
+        fs::remove_dir_all(root).ok();
+        fs::remove_dir_all(from).ok();
+    }
+
+    #[test]
     fn install_without_the_cli_binary_fails() {
         let (root, from) = (temp("root2"), temp("from2"));
         assert_eq!(
-            install(&root, &from, None).err().unwrap().kind(),
+            install(&root, &from, None, None).err().unwrap().kind(),
             io::ErrorKind::NotFound
         );
     }
@@ -155,7 +180,7 @@ mod tests {
     fn uninstall_removes_files_but_not_config() {
         let (root, from) = (temp("root3"), temp("from3"));
         fs::write(from.join("sr"), "bin").unwrap();
-        let layout = install(&root, &from, None).unwrap();
+        let layout = install(&root, &from, None, None).unwrap();
         let removed = uninstall(&root).unwrap();
         assert_eq!(removed.len(), 3);
         assert!(layout.config.exists() && !layout.unit.exists());
@@ -166,7 +191,7 @@ mod tests {
     fn install_records_the_user_who_may_change_settings() {
         let (root, from) = (temp("root4"), temp("from4"));
         fs::write(from.join("sr"), "bin").unwrap();
-        let layout = install(&root, &from, Some(1000)).unwrap();
+        let layout = install(&root, &from, Some(1000), None).unwrap();
         assert_eq!(fs::read_to_string(&layout.users).unwrap(), "1000\n");
         #[cfg(unix)]
         {

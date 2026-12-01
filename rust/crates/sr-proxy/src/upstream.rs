@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use sr_config::{ProxyConfig, ProxyKind};
+use sr_platform::Pinned;
 
 use crate::http;
 
@@ -16,6 +17,8 @@ pub struct Upstream {
     pub kind: ProxyKind,
     pub addr: SocketAddr,
     pub auth: Option<(String, String)>,
+    /// The adapter the proxy itself is reached over, so a VPN `sr0` route cannot swallow the hop.
+    pub via: Option<String>,
 }
 
 impl From<&ProxyConfig> for Upstream {
@@ -31,6 +34,7 @@ impl From<&ProxyConfig> for Upstream {
                 .addr
                 .unwrap_or_else(|| std::net::SocketAddr::from(([127, 0, 0, 1], c.port))),
             auth,
+            via: c.via.clone(),
         }
     }
 }
@@ -101,7 +105,8 @@ impl Target<'_> {
 
 /// Open a connection to `target` through the upstream proxy.
 pub fn connect(up: &Upstream, target: SocketAddr, timeout: Duration) -> io::Result<TcpStream> {
-    connect_target(up, Target::Addr(target), timeout)
+    let s = TcpStream::connect_timeout(&up.addr, timeout).map_err(|e| connect_error(up, e))?;
+    finish(s, up, Target::Addr(target), timeout)
 }
 
 /// Open a connection to a name; the proxy resolves it (SOCKS5 ATYP 3 / CONNECT host).
@@ -111,21 +116,64 @@ pub fn connect_host(
     port: u16,
     timeout: Duration,
 ) -> io::Result<TcpStream> {
-    connect_target(up, Target::Name(host, port), timeout)
+    let s = TcpStream::connect_timeout(&up.addr, timeout).map_err(|e| connect_error(up, e))?;
+    finish(s, up, Target::Name(host, port), timeout)
 }
 
-fn connect_target(up: &Upstream, target: Target<'_>, timeout: Duration) -> io::Result<TcpStream> {
-    let mut s = TcpStream::connect_timeout(&up.addr, timeout).map_err(|e| {
-        // "Refused" here means the proxy app is not listening: a link problem, not the site's answer.
-        let kind = match e.kind() {
-            io::ErrorKind::ConnectionRefused => io::ErrorKind::Other,
-            k => k,
-        };
-        io::Error::new(
-            kind,
-            format!("the proxy at {} did not answer: {e}", up.addr),
-        )
-    })?;
+/// Like [`connect`], but the hop to the proxy is pinned to `via`. Needed in VPN mode, where the
+/// `/1` routes would otherwise send the proxy's own address into `sr0`.
+pub fn connect_via(
+    up: &Upstream,
+    target: SocketAddr,
+    timeout: Duration,
+    via: &str,
+    pinned: &Pinned,
+) -> io::Result<TcpStream> {
+    let s = pinned
+        .dial(via, up.addr, timeout)
+        .map_err(|e| pinned_error(up, via, e))?;
+    finish(s, up, Target::Addr(target), timeout)
+}
+
+pub fn connect_host_via(
+    up: &Upstream,
+    host: &str,
+    port: u16,
+    timeout: Duration,
+    via: &str,
+    pinned: &Pinned,
+) -> io::Result<TcpStream> {
+    let s = pinned
+        .dial(via, up.addr, timeout)
+        .map_err(|e| pinned_error(up, via, e))?;
+    finish(s, up, Target::Name(host, port), timeout)
+}
+
+fn connect_error(up: &Upstream, e: io::Error) -> io::Error {
+    // "Refused" here means the proxy app is not listening: a link problem, not the site's answer.
+    let kind = match e.kind() {
+        io::ErrorKind::ConnectionRefused => io::ErrorKind::Other,
+        k => k,
+    };
+    io::Error::new(
+        kind,
+        format!("the proxy at {} did not answer: {e}", up.addr),
+    )
+}
+
+fn pinned_error(up: &Upstream, via: &str, e: io::Error) -> io::Error {
+    io::Error::other(format!(
+        "the proxy at {} via {via} did not answer: {e}",
+        up.addr
+    ))
+}
+
+fn finish(
+    mut s: TcpStream,
+    up: &Upstream,
+    target: Target<'_>,
+    timeout: Duration,
+) -> io::Result<TcpStream> {
     s.set_read_timeout(Some(timeout))?;
     s.set_write_timeout(Some(timeout))?;
     s.set_nodelay(true)?;
@@ -217,7 +265,25 @@ fn http_connect(
 
 /// True if the upstream can reach the internet: a full handshake to a public address.
 pub fn probe(up: &Upstream, timeout: Duration) -> bool {
-    connect(up, "1.1.1.1:443".parse().expect("literal"), timeout).is_ok()
+    match up.via.as_deref() {
+        Some(_) => false,
+        None => connect(up, "1.1.1.1:443".parse().expect("literal"), timeout).is_ok(),
+    }
+}
+
+/// A full handshake through the proxy, with the hop pinned to its adapter.
+pub fn probe_via(up: &Upstream, timeout: Duration, pinned: &Pinned) -> bool {
+    match up.via.as_deref() {
+        Some(via) => connect_via(
+            up,
+            "1.1.1.1:443".parse().expect("literal"),
+            timeout,
+            via,
+            pinned,
+        )
+        .is_ok(),
+        None => probe(up, timeout),
+    }
 }
 
 #[cfg(test)]

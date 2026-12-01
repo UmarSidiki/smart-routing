@@ -13,6 +13,7 @@ pub enum Fix {
     InstallIproute,
     InstallService,
     StartService,
+    RestartService,
     DisableLegacy,
 }
 
@@ -22,6 +23,7 @@ impl Fix {
             Self::InstallIproute => "Install iproute2",
             Self::InstallService => "Install service",
             Self::StartService => "Start service",
+            Self::RestartService => "Restart service",
             Self::DisableLegacy => "Move old scripts aside",
         }
     }
@@ -114,6 +116,7 @@ fn command_with(
             owned(&["systemctl", "enable", "--now", sr_install::SERVICE]),
             false,
         )),
+        Fix::RestartService => Ok((owned(&["systemctl", "restart", sr_install::SERVICE]), false)),
     }
 }
 
@@ -217,15 +220,16 @@ mod tests {
     }
 
     #[test]
-    fn start_service_never_needs_the_sr_binary() {
-        let (argv, bundled) = command_with(
-            Fix::StartService,
-            "",
-            Path::new("/nonexistent"),
-            Path::new("/none"),
-        )
-        .unwrap();
-        assert_eq!(argv[0], "systemctl");
-        assert!(!bundled);
+    fn start_and_restart_never_need_the_sr_binary() {
+        for (fix, verb) in [
+            (Fix::StartService, "--now"),
+            (Fix::RestartService, "restart"),
+        ] {
+            let (argv, bundled) =
+                command_with(fix, "", Path::new("/nonexistent"), Path::new("/none")).unwrap();
+            assert_eq!(argv[0], "systemctl");
+            assert!(argv.iter().any(|a| a == verb), "{argv:?}");
+            assert!(!bundled);
+        }
     }
 }

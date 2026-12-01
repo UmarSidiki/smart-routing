@@ -154,6 +154,7 @@ pub fn resolve_proxies(
         }
         let mut one = proxy.clone();
         one.addr = addr;
+        one.via = adapter.map(|link| link.name.clone());
         resolved.push(one);
     }
     (resolved, excluded, notes)
@@ -236,10 +237,11 @@ pub fn run_once(
         .iter()
         .find(|u| u.name == link)
     {
-        Some(up) => sr_proxy::upstream::probe(up, probe::PROBE_TIMEOUT),
+        Some(up) => sr_proxy::upstream::probe_via(up, probe::PROBE_TIMEOUT, &pinned),
         None => probe::link_has_internet(&pinned, link, family),
     });
     round.identity = identity;
+    round.proxies = proxies;
     round.plan.warnings.extend(notes);
     if apply_now && round.changed {
         if Path::new(DISABLED_FLAG).exists() {
@@ -360,6 +362,56 @@ fn start_vpn(engine: &Engine) -> Result<sr_vpn::Handle, String> {
 }
 
 #[cfg(target_os = "linux")]
+#[derive(Default)]
+struct ProxyWatch {
+    fails: u8,
+    oks: u8,
+    paused: bool,
+}
+
+#[cfg(target_os = "linux")]
+fn check_proxies(
+    engine: &mut Engine,
+    proxies: &[sr_config::ProxyConfig],
+    watch: &mut HashMap<String, ProxyWatch>,
+    log: &dyn Fn(&str),
+) {
+    let mut seen = HashSet::new();
+    for proxy in proxies {
+        let (Some(addr), Some(via)) = (proxy.addr, proxy.via.as_deref()) else {
+            continue;
+        };
+        seen.insert(proxy.name.clone());
+        let ok = engine
+            .pinned
+            .dial(via, addr, std::time::Duration::from_secs(2))
+            .is_ok();
+        let state = watch.entry(proxy.name.clone()).or_default();
+        if ok {
+            state.oks = state.oks.saturating_add(1);
+            state.fails = 0;
+            if state.paused && state.oks >= 2 {
+                state.paused = false;
+                engine.pause_proxy(&proxy.name, false);
+                log(&format!("{} proxy is answering again", proxy.name));
+            }
+        } else {
+            state.fails = state.fails.saturating_add(1);
+            state.oks = 0;
+            if !state.paused && state.fails >= 3 {
+                state.paused = true;
+                engine.pause_proxy(&proxy.name, true);
+                log(&format!(
+                    "{} proxy is not answering; it is resting and will be retried",
+                    proxy.name
+                ));
+            }
+        }
+    }
+    watch.retain(|name, _| seen.contains(name));
+}
+
+#[cfg(target_os = "linux")]
 fn run_forever_linux(engine: &mut Engine, log: &dyn Fn(&str)) -> Result<(), String> {
     use crate::control::Control;
     use sr_api::Snapshot;
@@ -382,6 +434,8 @@ fn run_forever_linux(engine: &mut Engine, log: &dyn Fn(&str)) -> Result<(), Stri
     let mut last_bytes: HashMap<String, u64> = HashMap::new();
     let mut warned: HashSet<String> = HashSet::new();
     let mut last_save = Instant::now();
+    let mut last_proxy_check = Instant::now() - Duration::from_secs(60);
+    let mut proxy_watch: HashMap<String, ProxyWatch> = HashMap::new();
     let mut vpn: Option<sr_vpn::Handle> = None;
     loop {
         let wanted = load_config(log).mode;
@@ -415,6 +469,10 @@ fn run_forever_linux(engine: &mut Engine, log: &dyn Fn(&str)) -> Result<(), Stri
                     ));
                 }
                 let config = load_config(log);
+                if last_proxy_check.elapsed() >= Duration::from_secs(15) {
+                    check_proxies(engine, &round.proxies, &mut proxy_watch, log);
+                    last_proxy_check = Instant::now();
+                }
                 let stats = engine
                     .scheduler
                     .lock()

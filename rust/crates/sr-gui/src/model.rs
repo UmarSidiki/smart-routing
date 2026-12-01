@@ -50,14 +50,18 @@ pub struct Model {
 }
 
 impl Model {
-    pub fn new(ctx: egui::Context) -> Self {
-        let mut backend = Backend::start(ctx.clone());
-        let store = Store::load();
-        if store.config.proxy_autostart {
+    pub fn new(ctx: egui::Context, demo: bool) -> Self {
+        let mut backend = if demo {
+            Backend::demo(ctx.clone())
+        } else {
+            Backend::start(ctx.clone())
+        };
+        let store = if demo { Store::demo() } else { Store::load() };
+        if !demo && store.config.proxy_autostart {
             // A busy port only leaves the proxy stopped; the Proxy page shows the reason.
             let _ = backend.start_proxy(&store.config.proxy_listen);
         }
-        Self {
+        let mut model = Self {
             backend,
             store,
             snapshot: None,
@@ -68,7 +72,81 @@ impl Model {
             phones: Shared::default(),
             ctx,
             history: HashMap::new(),
+        };
+        if demo {
+            model.seed_demo_history();
+            model.seed_demo_health();
         }
+        model
+    }
+
+    fn seed_demo_health(&mut self) {
+        use sr_linux::model::Interface;
+        let iface = |name: &str, ip: &str| Interface {
+            name: name.into(),
+            state: "UP".into(),
+            ipv4: vec![ip.into()],
+            gateway: Some("192.168.1.1".into()),
+            candidate: true,
+            ..Interface::default()
+        };
+        let mut vpn = iface("sr0", "198.18.0.1");
+        vpn.candidate = false;
+        vpn.tun = true;
+        let facts = sr_diag::Facts {
+            interfaces: vec![
+                iface("wlan0", "192.168.18.10"),
+                iface("eno1", "10.0.0.20"),
+                vpn,
+            ],
+            ip_found: true,
+            has_systemd: true,
+            service_installed: true,
+            service_active: Some(true),
+            config_found: true,
+            version: env!("CARGO_PKG_VERSION").into(),
+            os: "linux".into(),
+            hash_v4: Some("1".into()),
+            hash_v6: Some("1".into()),
+            service_version: Some(env!("CARGO_PKG_VERSION").into()),
+            secrets: Vec::new(),
+            vpn_mode: true,
+            legacy_scripts: false,
+            legacy_service: false,
+            is_root: false,
+        };
+        let checks = sr_diag::run_checks(&facts);
+        *self.health.lock().unwrap_or_else(|e| e.into_inner()) =
+            crate::jobs::Job::Done(crate::jobs::Health {
+                facts,
+                checks,
+                log: String::new(),
+            });
+    }
+
+    fn seed_demo_history(&mut self) {
+        let links = [
+            ("wlan0", 5.4f32, 0.17f32),
+            ("eno1", 2.1, 0.20),
+            ("enp5s0f3u1i1", 0.82, 0.18),
+            ("Pixel 8 proxy", 0.36, 0.25),
+        ];
+        let mut total = Series::default();
+        for (name, base, up_factor) in links {
+            let mut series = Series::default();
+            for i in 0..HISTORY {
+                let wave = (i as f32 * 0.28).sin() * 0.25 + 0.75;
+                let down = base * wave;
+                let up = base * up_factor * wave;
+                series.push(down, up);
+            }
+            self.history.insert(name.to_owned(), series);
+        }
+        for i in 0..HISTORY {
+            let wave = (i as f32 * 0.28).sin() * 0.25 + 0.75;
+            total.push(8.68 * wave, 1.5 * wave);
+        }
+        self.history.insert(TOTAL.to_owned(), total);
     }
 
     /// Take in whatever the engine thread produced since the last frame.
@@ -114,12 +192,8 @@ impl Model {
     }
 
     pub fn link_names(&self) -> Vec<String> {
-        self.snapshot.as_ref().map_or_else(Vec::new, |s| {
-            s.stats
-                .iter()
-                .filter(|s| s.present)
-                .map(|s| s.name.clone())
-                .collect()
-        })
+        self.snapshot
+            .as_ref()
+            .map_or_else(Vec::new, crate::view::speedtest_names)
     }
 }

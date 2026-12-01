@@ -12,6 +12,14 @@ mod view;
 mod widgets;
 
 fn main() -> eframe::Result {
+    let args: Vec<String> = std::env::args().collect();
+    let demo = args.iter().any(|a| a == "--demo");
+    let light = args.iter().any(|a| a == "--light");
+    let screenshot = args
+        .iter()
+        .position(|a| a == "--screenshot")
+        .and_then(|i| args.get(i + 1))
+        .map(std::path::PathBuf::from);
     let viewport = eframe::egui::ViewportBuilder::default()
         .with_title("Smart Routing")
         .with_inner_size([1080.0, 720.0])
@@ -24,7 +32,7 @@ fn main() -> eframe::Result {
         },
         Box::new(|cc| {
             theme::apply(&cc.egui_ctx);
-            Ok(Box::new(app::App::new()))
+            Ok(Box::new(app::App::new(demo, screenshot.clone(), light)))
         }),
     )
 }

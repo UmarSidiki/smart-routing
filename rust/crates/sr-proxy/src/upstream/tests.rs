@@ -92,6 +92,7 @@ fn up(kind: ProxyKind, addr: SocketAddr, auth: Option<(&str, &str)>) -> Upstream
         kind,
         addr,
         auth: auth.map(|(u, p)| (u.into(), p.into())),
+        via: None,
     }
 }
 

@@ -37,6 +37,13 @@ pub fn start_speedtest(ctx: egui::Context, job: &Shared<Report>, names: Vec<Stri
     if is_running(job) {
         return;
     }
+    if names.is_empty() {
+        *lock(job) = Job::Failed(
+            "No real adapter is up. Connect Wi-Fi, Ethernet or a USB tether, then try again."
+                .into(),
+        );
+        return;
+    }
     *lock(job) = Job::Running("starting".into());
     let job = Arc::clone(job);
     thread::spawn(move || {

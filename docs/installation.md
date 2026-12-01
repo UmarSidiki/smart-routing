@@ -33,9 +33,9 @@ sudo ~/.local/bin/sr install      # installs the background service
 
 `sr install` also writes `/run/smart-routing/control.sock` at run time and `/var/lib/smart-routing/usage.json` for allowances.
 
-The window and `sr proxy`, `sr download`, `sr speedtest` work without the service and without root. The service is what applies kernel routes and VPN mode; it owns `/etc/smart-routing/config.toml`, and the window sends changes over the control socket.
+The window and `sr proxy`, `sr download`, `sr speedtest` work without the service and without root. The service is what applies kernel routes and VPN mode; it owns `/etc/smart-routing/config.toml`, and the window sends changes over the control socket. On a first install, a config you already have in `~/.config/smart-routing/config.toml` is copied to `/etc/smart-routing/config.toml`; the installer then restarts the service so an older daemon cannot keep running.
 
-Check it: `systemctl status smart-routing`, then `sr doctor`.
+Check it: `systemctl status smart-routing`, then `sr doctor` (or `sr doctor --fix`).
 
 ## macOS and Windows
 

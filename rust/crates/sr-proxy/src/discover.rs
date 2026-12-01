@@ -16,6 +16,8 @@ const TIMEOUT: Duration = Duration::from_millis(1500);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
     pub link: String,
+    /// The NetworkManager name or USB serial for the adapter, when one is known.
+    pub network: Option<String>,
     pub addr: SocketAddr,
     pub kind: ProxyKind,
 }
@@ -79,6 +81,7 @@ fn probe_link(link: &Interface, dial: Dial<'_>) -> Option<Found> {
         let addr = SocketAddr::new(gateway, port);
         Some(Found {
             link: link.name.clone(),
+            network: None,
             addr,
             kind: identify(&link.name, addr, dial)?,
         })
@@ -91,7 +94,7 @@ pub fn scan(links: &[Interface], dial: Dial<'_>) -> Vec<Found> {
         .iter()
         .filter(|l| l.candidate && l.is_up() && l.gateway.is_some())
         .collect();
-    thread::scope(|s| {
+    let mut found: Vec<Found> = thread::scope(|s| {
         let handles: Vec<_> = usable
             .iter()
             .map(|l| s.spawn(|| probe_link(l, dial)))
@@ -100,7 +103,12 @@ pub fn scan(links: &[Interface], dial: Dial<'_>) -> Vec<Found> {
             .into_iter()
             .filter_map(|h| h.join().ok().flatten())
             .collect()
-    })
+    });
+    let identity = sr_linux::identity::snapshot();
+    for f in &mut found {
+        f.network = identity.key(&f.link);
+    }
+    found
 }
 
 #[cfg(test)]

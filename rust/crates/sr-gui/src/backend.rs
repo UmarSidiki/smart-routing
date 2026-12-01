@@ -38,6 +38,8 @@ enum Kind {
         upstreams: UpstreamTable,
         proxy: Option<ProxyRun>,
     },
+    /// `--demo`: one hand-made snapshot, nothing real is touched.
+    Demo,
 }
 
 pub struct Backend {
@@ -97,7 +99,8 @@ impl Backend {
             };
             let stats = lock(&worker_sched).snapshot();
             let interfaces = worker_pinned.platform().interfaces().unwrap_or_default();
-            let snap = Snapshot::from_parts(&stats, plan, interfaces, error);
+            let mut snap = Snapshot::from_parts(&stats, plan, interfaces, error);
+            snap.online = !snap.plan.uplinks.is_empty();
             if tx.send(snap).is_err() {
                 return;
             }
@@ -116,6 +119,17 @@ impl Backend {
         }
     }
 
+    /// A window full of example data for screenshots and trying the layout.
+    pub fn demo(ctx: egui::Context) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let _ = tx.send(demo_snapshot());
+        ctx.request_repaint();
+        Self {
+            rx,
+            kind: Kind::Demo,
+        }
+    }
+
     /// Take whatever the worker produced since the last frame.
     pub fn poll(&mut self) -> Vec<Snapshot> {
         let snaps: Vec<Snapshot> = self.rx.try_iter().collect();
@@ -131,6 +145,7 @@ impl Backend {
         match &self.kind {
             Kind::Service { last_proxy, .. } => last_proxy.as_deref(),
             Kind::Embedded { proxy, .. } => proxy.as_ref().map(|p| p.listen.as_str()),
+            Kind::Demo => None,
         }
     }
 
@@ -181,6 +196,25 @@ impl Backend {
                 });
                 Ok(())
             }
+            Kind::Demo => Ok(()),
+        }
+    }
+
+    pub fn set_mode(&mut self, mode: sr_config::SharingMode) -> Result<(), String> {
+        match &mut self.kind {
+            Kind::Service { client, .. } => {
+                let reply = client
+                    .call(&Request::SetMode { mode })
+                    .map_err(|e| e.to_string())?;
+                if reply.ok {
+                    Ok(())
+                } else {
+                    Err(reply
+                        .error
+                        .unwrap_or_else(|| "the service refused the change".into()))
+                }
+            }
+            Kind::Embedded { .. } | Kind::Demo => Ok(()),
         }
     }
 
@@ -200,7 +234,7 @@ impl Backend {
                         .unwrap_or_else(|| "the service refused the reset".into()))
                 }
             }
-            Kind::Embedded { .. } => Ok(()),
+            Kind::Embedded { .. } | Kind::Demo => Ok(()),
         }
     }
 
@@ -223,7 +257,156 @@ impl Backend {
                     }
                 }
             }
+            Kind::Demo => {}
         }
+    }
+}
+
+fn demo_snapshot() -> Snapshot {
+    use sr_api::{AllowanceView, LinkSnapshot};
+    use sr_core::allowance::Period;
+    use sr_core::scheduler::LinkState;
+    use sr_linux::model::Interface;
+
+    let link = |name: &str,
+                display: &str,
+                color: &str,
+                network: Option<&str>,
+                phone: bool,
+                wireless: bool,
+                product: Option<&str>,
+                rate_in: f64,
+                rate_out: f64,
+                bytes_in: u64,
+                allowance: Option<AllowanceView>| LinkSnapshot {
+        name: name.into(),
+        display_name: Some(display.into()),
+        network: network.map(Into::into),
+        color: Some(color.into()),
+        product: product.map(Into::into),
+        wireless,
+        state: [LinkState::Up; 2],
+        weight: [1.0; 2],
+        peak: [rate_in, rate_out],
+        present: true,
+        usable: true,
+        active: 4,
+        total: 120,
+        failed: 1,
+        bytes_in,
+        bytes_out: bytes_in / 8,
+        rate_in,
+        rate_out,
+        limit_mbit: 0.0,
+        phone,
+        cooling: false,
+        allowance,
+    };
+    let interfaces = vec![
+        Interface {
+            name: "wlan0".into(),
+            state: "UP".into(),
+            ipv4: vec!["192.168.18.10".into()],
+            gateway: Some("192.168.18.1".into()),
+            candidate: true,
+            wireless: true,
+            ..Interface::default()
+        },
+        Interface {
+            name: "eno1".into(),
+            state: "UP".into(),
+            ipv4: vec!["10.0.0.20".into()],
+            gateway: Some("10.0.0.1".into()),
+            candidate: true,
+            ..Interface::default()
+        },
+        Interface {
+            name: "enp5s0f3u1i1".into(),
+            state: "UP".into(),
+            ipv4: vec!["10.180.39.186".into()],
+            gateway: Some("10.180.39.216".into()),
+            candidate: true,
+            phone: true,
+            product: Some("Pixel 8".into()),
+            ..Interface::default()
+        },
+        Interface {
+            name: "sr0".into(),
+            state: "UP".into(),
+            ipv4: vec!["198.18.0.1".into()],
+            tun: true,
+            ..Interface::default()
+        },
+    ];
+    Snapshot {
+        service: true,
+        version: env!("CARGO_PKG_VERSION").into(),
+        mode: sr_config::SharingMode::Vpn,
+        online: true,
+        proxy_listen: Some("127.0.0.1:1080".into()),
+        stats: vec![
+            link(
+                "wlan0",
+                "Home Wi-Fi",
+                "teal",
+                Some("Home-5G"),
+                false,
+                true,
+                None,
+                5_400_000.0,
+                900_000.0,
+                9_800_000_000,
+                Some(AllowanceView {
+                    gb: 20.0,
+                    period: Period::Week,
+                    used: 3_200_000_000,
+                    fraction: 0.16,
+                    blocked: false,
+                }),
+            ),
+            link(
+                "eno1",
+                "Office cable",
+                "steel",
+                Some("Wired connection 1"),
+                false,
+                false,
+                None,
+                2_100_000.0,
+                400_000.0,
+                4_100_000_000,
+                None,
+            ),
+            link(
+                "enp5s0f3u1i1",
+                "Pixel 8",
+                "amber",
+                Some("usb:demo"),
+                true,
+                false,
+                Some("Pixel 8"),
+                820_000.0,
+                150_000.0,
+                1_400_000_000,
+                None,
+            ),
+            link(
+                "Pixel 8 proxy",
+                "Pixel 8 proxy",
+                "amber",
+                Some("usb:demo"),
+                true,
+                false,
+                Some("Pixel 8"),
+                360_000.0,
+                90_000.0,
+                640_000_000,
+                None,
+            ),
+        ],
+        interfaces,
+        plan: RoutePlan::default(),
+        error: None,
     }
 }
 

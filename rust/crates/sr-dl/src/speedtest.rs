@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 
 use crate::fetch::Fetcher;
 
-/// A big file from a public speed-test host; only the first seconds are read.
-pub const DEFAULT_URL: &str = "https://speed.cloudflare.com/__down?bytes=200000000";
-const READ_LIMIT: u64 = 1 << 33;
+/// A big file from a public speed-test host; only the first seconds are read. Cloudflare now
+/// rejects files of 100 MB and more, so 50 MB is the largest that is reliably served.
+pub const DEFAULT_URL: &str = "https://speed.cloudflare.com/__down?bytes=50000000";
 
 /// Megabits per second for one link: bytes after the first chunk over the time since it.
 pub fn measure(
@@ -30,7 +30,7 @@ pub fn measure(
         now.duration_since(started) < window
     };
     fetcher
-        .get_range(link, url, 0, READ_LIMIT, None, &mut sink)
+        .stream(link, url, &mut sink)
         .map_err(|e| e.to_string())?;
     let secs = first
         .get()

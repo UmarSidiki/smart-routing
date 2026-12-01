@@ -14,6 +14,8 @@ pub struct Facts {
     pub interfaces: Vec<Interface>,
     pub is_root: bool,
     pub legacy_scripts: bool,
+    /// The installed unit still runs an older (non-Rust) daemon.
+    pub legacy_service: bool,
     pub ip_found: bool,
     pub has_systemd: bool,
     pub service_installed: bool,
@@ -137,6 +139,17 @@ fn linux_checks(f: &Facts) -> Vec<Check> {
             Fix::DisableLegacy,
         ));
     }
+    if f.legacy_service {
+        out.push(fixable(
+            check(
+                "Old service",
+                Level::Fail,
+                "An older version is installed as the background service and is still changing your routes.",
+                "Install this version over it; `sudo sr install` replaces the unit and restarts it.",
+            ),
+            Fix::InstallService,
+        ));
+    }
     out.push(if f.ip_found {
         check(
             "Routing tool",
@@ -172,11 +185,18 @@ fn linux_checks(f: &Facts) -> Vec<Check> {
             "",
         )
     } else {
-        check(
-            "Permissions",
-            Level::Warn,
-            "Not running as root and no background service: routes cannot be changed.",
-            "Install the background service.",
+        fixable(
+            check(
+                "Permissions",
+                Level::Warn,
+                "Not running as root and no background service: routes cannot be changed.",
+                "Install and start the background service.",
+            ),
+            if f.service_installed {
+                Fix::StartService
+            } else {
+                Fix::InstallService
+            },
         )
     });
     out.push(match (f.service_installed, f.service_active) {
@@ -204,11 +224,14 @@ fn linux_checks(f: &Facts) -> Vec<Check> {
             ),
             Fix::StartService,
         ),
-        (true, None) => check(
-            "Background service",
-            Level::Warn,
-            "Installed; its state could not be read.",
-            "",
+        (true, None) => fixable(
+            check(
+                "Background service",
+                Level::Warn,
+                "Installed; its state could not be read.",
+                "Restart it with `sudo systemctl restart smart-routing`.",
+            ),
+            Fix::RestartService,
         ),
     });
     if f.vpn_mode {
@@ -221,11 +244,18 @@ fn linux_checks(f: &Facts) -> Vec<Check> {
                 "",
             )
         } else {
-            check(
-                "VPN adapter",
-                Level::Fail,
-                "VPN mode is on but sr0 is missing, so apps keep using one link.",
-                "Restart the background service with `sudo systemctl restart smart-routing`.",
+            fixable(
+                check(
+                    "VPN adapter",
+                    Level::Fail,
+                    "VPN mode is on but sr0 is missing, so apps keep using one link.",
+                    "Restart the background service with `sudo systemctl restart smart-routing`.",
+                ),
+                if f.service_installed {
+                    Fix::RestartService
+                } else {
+                    Fix::InstallService
+                },
             )
         });
         if f.interfaces.iter().any(|i| {
@@ -247,35 +277,46 @@ fn linux_checks(f: &Facts) -> Vec<Check> {
                 "The window and the service are the same version.",
                 "",
             ),
-            Some(v) => check(
-                "Service version",
-                Level::Warn,
-                &format!("The window is {} but the service is {v}.", f.version),
-                "Reinstall with `sudo sr install` so both match.",
+            Some(v) => fixable(
+                check(
+                    "Service version",
+                    Level::Warn,
+                    &format!("The window is {} but the service is {v}.", f.version),
+                    "Reinstall with `sudo sr install` so both match.",
+                ),
+                Fix::InstallService,
             ),
-            None => check(
-                "Service version",
-                Level::Warn,
-                "The running service did not report its version.",
-                "Restart it with `sudo systemctl restart smart-routing`.",
+            None => fixable(
+                check(
+                    "Service version",
+                    Level::Warn,
+                    "The running service did not report its version.",
+                    "Restart it with `sudo systemctl restart smart-routing`.",
+                ),
+                Fix::RestartService,
             ),
         });
-        let both = f.hash_v4.as_deref() == Some("1") && f.hash_v6.as_deref() == Some("1");
-        out.push(if both {
-            check(
-                "Multipath hashing",
-                Level::Ok,
-                "Every connection to one server can use a different connection.",
-                "",
-            )
-        } else {
-            check(
-                "Multipath hashing",
-                Level::Warn,
-                "Off: every connection to one server uses the same link.",
-                "Restart the background service; it sets the kernel policy when route mode starts.",
-            )
-        });
+        if !f.vpn_mode {
+            let both = f.hash_v4.as_deref() == Some("1") && f.hash_v6.as_deref() == Some("1");
+            out.push(if both {
+                check(
+                    "Multipath hashing",
+                    Level::Ok,
+                    "Every connection to one server can use a different connection.",
+                    "",
+                )
+            } else {
+                fixable(
+                    check(
+                        "Multipath hashing",
+                        Level::Warn,
+                        "Off: every connection to one server uses the same link.",
+                        "Restart the background service; it sets the kernel policy when route mode starts.",
+                    ),
+                    Fix::RestartService,
+                )
+            });
+        }
     }
     out
 }

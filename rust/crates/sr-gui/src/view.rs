@@ -1,6 +1,8 @@
 //! Pure presentation logic: wording and number formatting. No egui here, so it is unit tested.
 
-use sr_api::LinkSnapshot;
+use std::collections::HashMap;
+
+use sr_api::{LinkSnapshot, Snapshot};
 use sr_core::family::Family;
 use sr_core::scheduler::LinkState;
 
@@ -19,7 +21,7 @@ pub struct Headline {
 }
 
 /// The one-sentence answer shown at the top of Home.
-pub fn headline(stats: &[LinkSnapshot], error: Option<&str>) -> Headline {
+pub fn headline(stats: &[LinkSnapshot], error: Option<&str>, online: bool) -> Headline {
     let say = |tone, title: &str, detail: &str| Headline {
         tone,
         title: title.into(),
@@ -55,6 +57,11 @@ pub fn headline(stats: &[LinkSnapshot], error: Option<&str>) -> Headline {
             "Using 1 connection",
             "Add a second connection (Wi-Fi, a phone, another cable) to share the load.",
         ),
+        n if !online => say(
+            Tone::Warn,
+            &format!("{n} connections ready, sharing is off"),
+            "Turn Sharing on to use them together.",
+        ),
         n => Headline {
             tone: Tone::Good,
             title: format!("Working: sharing {n} connections"),
@@ -63,6 +70,28 @@ pub fn headline(stats: &[LinkSnapshot], error: Option<&str>) -> Headline {
                     .into(),
         },
     }
+}
+
+/// The real adapters a speed test can bind to. Phone proxies are not interfaces, and a link the
+/// probes have marked down has no internet to measure.
+pub fn speedtest_names(snapshot: &Snapshot) -> Vec<String> {
+    let known: HashMap<&str, (LinkState, bool)> = snapshot
+        .stats
+        .iter()
+        .filter(|s| s.present)
+        .map(|s| (s.name.as_str(), (s.state[Family::V4.idx()], s.usable)))
+        .collect();
+    snapshot
+        .interfaces
+        .iter()
+        .filter(|i| i.candidate && i.is_up() && !i.ipv4.is_empty())
+        .filter(|i| {
+            known
+                .get(i.name.as_str())
+                .is_none_or(|(state, usable)| *usable && *state != LinkState::Down)
+        })
+        .map(|i| i.name.clone())
+        .collect()
 }
 
 pub fn status_text(state: LinkState, paused: bool, off: bool) -> &'static str {
@@ -142,18 +171,25 @@ mod tests {
 
     #[test]
     fn headline_tells_the_state_in_plain_words() {
-        assert_eq!(headline(&[], None).tone, Tone::Bad);
+        assert_eq!(headline(&[], None, true).tone, Tone::Bad);
         let one = [stat("a", LinkState::Up), stat("b", LinkState::Down)];
-        assert_eq!(headline(&one, None).title, "Using 1 connection");
+        assert_eq!(headline(&one, None, true).title, "Using 1 connection");
         let two = [stat("a", LinkState::Up), stat("b", LinkState::Up)];
-        let h = headline(&two, None);
+        let h = headline(&two, None, true);
         assert_eq!(
             (h.tone, h.title.as_str()),
             (Tone::Good, "Working: sharing 2 connections")
         );
-        assert_eq!(headline(&two, Some("boom")).detail, "boom");
+        assert_eq!(
+            headline(&two, None, false).title,
+            "2 connections ready, sharing is off"
+        );
+        assert_eq!(headline(&two, Some("boom"), true).detail, "boom");
         let none = [stat("a", LinkState::Down)];
-        assert_eq!(headline(&none, None).title, "No connection has internet");
+        assert_eq!(
+            headline(&none, None, true).title,
+            "No connection has internet"
+        );
     }
 
     #[test]
@@ -165,6 +201,54 @@ mod tests {
             "Paused: no internet"
         );
         assert_eq!(status_tone(LinkState::Up, false, false), Some(Tone::Good));
+    }
+
+    #[test]
+    fn a_speed_test_uses_real_adapters_only() {
+        use sr_core::scheduler::SlotStats;
+        use sr_linux::model::Interface;
+
+        let iface = |name: &str, up: bool| Interface {
+            name: name.into(),
+            state: if up { "UP" } else { "DOWN" }.into(),
+            ipv4: vec!["10.0.0.2".into()],
+            candidate: true,
+            ..Interface::default()
+        };
+        let mut interfaces = vec![
+            iface("wlan0", true),
+            iface("enp5s0f3u1i1", true),
+            iface("eno1", false),
+            iface("lo", true),
+        ];
+        interfaces[3].candidate = false;
+        let snap = Snapshot {
+            interfaces,
+            stats: vec![
+                stat("wlan0", LinkState::Up),
+                stat("enp5s0f3u1i1", LinkState::Down),
+                LinkSnapshot::from(&SlotStats {
+                    name: "Pixel USB".into(),
+                    state: [LinkState::Up; 2],
+                    weight: [1.0; 2],
+                    peak: [0.0; 2],
+                    present: true,
+                    usable: true,
+                    active: 0,
+                    total: 0,
+                    failed: 0,
+                    bytes_in: 0,
+                    bytes_out: 0,
+                    rate_in: 0.0,
+                    rate_out: 0.0,
+                    limit_mbit: 0.0,
+                    phone: true,
+                    cooling: false,
+                }),
+            ],
+            ..Snapshot::default()
+        };
+        assert_eq!(speedtest_names(&snap), ["wlan0"]);
     }
 
     #[test]

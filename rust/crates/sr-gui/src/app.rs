@@ -31,7 +31,12 @@ const NAV: [(Page, &str, &str); 7] = [
 ];
 
 pub struct App {
+    demo: bool,
+    screenshot: Option<std::path::PathBuf>,
+    shot_frames: u32,
+    requested_shot: bool,
     model: Option<Model>,
+    light: bool,
     page: Page,
     proxy: proxy::State,
     apps: apps::State,
@@ -41,14 +46,23 @@ pub struct App {
 }
 
 impl App {
-    pub fn new() -> Self {
+    pub fn new(demo: bool, screenshot: Option<std::path::PathBuf>, light: bool) -> Self {
         Self {
+            demo,
+            screenshot,
+            shot_frames: 0,
+            requested_shot: false,
             model: None,
             page: start_page(),
             proxy: proxy::State::default(),
             apps: apps::State::default(),
-            health: health::State::default(),
+            health: if demo {
+                health::State::demo()
+            } else {
+                health::State::default()
+            },
             activity: activity::State::default(),
+            light,
             themed: false,
         }
     }
@@ -122,9 +136,22 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.sync_theme(&ctx);
-        let model = self.model.get_or_insert_with(|| Model::new(ctx.clone()));
+        let demo = self.demo;
+        let light = self.light;
+        let model = self.model.get_or_insert_with(|| {
+            let mut model = Model::new(ctx.clone(), demo);
+            if light {
+                model.store.config.appearance = sr_config::Appearance::Light;
+            }
+            model
+        });
         model.refresh();
-        let proxy_on = model.backend.proxy_listen().is_some();
+        let proxy_on = model.backend.proxy_listen().is_some()
+            || model
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.proxy_listen.as_ref())
+                .is_some();
         egui::Panel::left("nav")
             .exact_size(184.0)
             .resizable(false)
@@ -146,8 +173,40 @@ impl eframe::App for App {
                         Page::Settings => settings::show(ui, model),
                     });
             });
+        if self.screenshot.is_some() {
+            self.capture(&ctx);
+        }
         // Rates are redrawn from fresh snapshots; this keeps animations and counters moving.
         ctx.request_repaint_after(Duration::from_millis(500));
+    }
+}
+
+impl App {
+    /// Ask egui for one frame after the layout settles, save it, and close.
+    fn capture(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.screenshot.clone() else {
+            return;
+        };
+        self.shot_frames += 1;
+        if !self.requested_shot && self.shot_frames >= 3 {
+            let repaint = ctx.clone();
+            let path = path.clone();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
+                egui::ScreenshotCallback::new(move |image| {
+                    if let Err(e) = image::save_buffer(
+                        &path,
+                        image.as_raw(),
+                        image.width() as u32,
+                        image.height() as u32,
+                        image::ColorType::Rgba8,
+                    ) {
+                        eprintln!("cannot save {}: {e}", path.display());
+                    }
+                    repaint.send_viewport_cmd(egui::ViewportCommand::Close);
+                }),
+            ));
+            self.requested_shot = true;
+        }
     }
 }
 

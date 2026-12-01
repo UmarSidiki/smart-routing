@@ -16,6 +16,7 @@ pub struct State {
     kind: ProxyKind,
     addr: String,
     networks: String,
+    port: String,
     user: String,
     pass: String,
     form_error: Option<String>,
@@ -128,26 +129,30 @@ fn scan_card(ui: &mut Ui, m: &mut Model) {
             muted(ui, "No proxy answered. Check the proxy app is running and the phone is connected, then scan again.");
         }
         for f in found {
-            let known = m
-                .store
-                .config
-                .proxies
-                .iter()
-                .any(|p| p.addr == Some(f.addr) || p.networks.contains(&f.link));
+            let known = m.store.config.proxies.iter().any(|p| {
+                p.addr == Some(f.addr)
+                    || p.networks.contains(&f.link)
+                    || f.network.as_ref().is_some_and(|n| p.networks.contains(n))
+            });
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&f.link).strong());
-                muted(ui, format!("{} · {}", f.kind.label(), f.addr));
+                let via = f
+                    .network
+                    .as_deref()
+                    .map_or_else(String::new, |n| format!(" · {n}"));
+                muted(ui, format!("{} · {}{via}", f.kind.label(), f.addr));
                 if known {
                     muted(ui, "added");
                 } else if ui.add(primary_button("Add")).clicked() {
                     m.store.config.proxies.push(ProxyConfig {
                         name: f.link.clone(),
                         kind: f.kind,
-                        networks: vec![f.link.clone()],
+                        networks: vec![f.network.clone().unwrap_or_else(|| f.link.clone())],
                         port: f.addr.port(),
                         addr: None,
                         user: None,
                         pass: None,
+                        via: None,
                     });
                     m.store.save();
                 }
@@ -253,6 +258,11 @@ fn phones_card(ui: &mut Ui, m: &mut Model, st: &mut State) {
                     .desired_width(220.0),
             );
             ui.add(
+                egui::TextEdit::singleline(&mut st.port)
+                    .hint_text("port (1080)")
+                    .desired_width(80.0),
+            );
+            ui.add(
                 egui::TextEdit::singleline(&mut st.user)
                     .hint_text("user (optional)")
                     .desired_width(110.0),
@@ -294,7 +304,12 @@ fn add_proxy(m: &mut Model, st: &mut State) -> Result<(), String> {
         })?;
         (Some(addr), addr.port())
     } else {
-        (None, sr_config::DEFAULT_PROXY_PORT)
+        let port = st
+            .port
+            .trim()
+            .parse()
+            .unwrap_or(sr_config::DEFAULT_PROXY_PORT);
+        (None, port)
     };
     let some = |s: &str| (!s.is_empty()).then(|| s.to_owned());
     m.store.config.proxies.push(ProxyConfig {
@@ -305,6 +320,7 @@ fn add_proxy(m: &mut Model, st: &mut State) -> Result<(), String> {
         addr,
         user: some(&st.user),
         pass: some(&st.pass),
+        via: None,
     });
     m.store.save();
     *st = State {

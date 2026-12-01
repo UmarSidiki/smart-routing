@@ -28,6 +28,11 @@ sudo systemctl restart smart-routing
 journalctl -u smart-routing -n 100 --no-pager
 ```
 
+## The speed test fails on every connection
+
+- It measures real adapters, not a phone proxy. A USB tether that has no direct internet is skipped when its probes say it is down; use its proxy for browsing.
+- If Cloudflare answers 403 or the server is limiting requests, try `sr speedtest --links wlan0` or give another file: `sr speedtest https://example.com/10MB.bin`.
+
 ## My browser download is not faster
 
 Each connection stays on one connection; many connections together use all links. In VPN mode

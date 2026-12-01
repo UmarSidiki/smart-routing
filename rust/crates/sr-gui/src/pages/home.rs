@@ -24,7 +24,7 @@ pub fn show(ui: &mut Ui, m: &mut Model) {
     let paused = snap.plan.paused.clone();
     let off = snap.plan.switched_off.clone();
     let warnings = snap.plan.warnings.clone();
-    let head = view::headline(&stats, snap.error.as_deref());
+    let head = view::headline(&stats, snap.error.as_deref(), snap.online);
 
     super::welcome::show(ui, m, stats.len());
     hero(ui, m, &stats, &head);
@@ -54,7 +54,7 @@ pub fn show(ui: &mut Ui, m: &mut Model) {
     }
 }
 
-fn hero(ui: &mut Ui, m: &Model, stats: &[LinkSnapshot], head: &view::Headline) {
+fn hero(ui: &mut Ui, m: &mut Model, stats: &[LinkSnapshot], head: &view::Headline) {
     tinted_card(ui, tone_color(head.tone), |ui| {
         ui.horizontal(|ui| {
             let icon = match head.tone {
@@ -64,6 +64,29 @@ fn hero(ui: &mut Ui, m: &Model, stats: &[LinkSnapshot], head: &view::Headline) {
             };
             ui.label(RichText::new(icon).size(20.0).color(tone_color(head.tone)));
             ui.label(RichText::new(&head.title).font(egui::FontId::new(18.0, theme::semibold())));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let mode = m.snapshot.as_ref().map_or(m.store.config.mode, |s| s.mode);
+                let mut on = mode != sr_config::SharingMode::Off;
+                if toggle(ui, &mut on).changed() {
+                    let wanted = if on {
+                        if mode == sr_config::SharingMode::Off {
+                            sr_config::SharingMode::Vpn
+                        } else {
+                            mode
+                        }
+                    } else {
+                        sr_config::SharingMode::Off
+                    };
+                    match m.backend.set_mode(wanted) {
+                        Ok(()) => {
+                            m.store.config.mode = wanted;
+                            m.store.save();
+                        }
+                        Err(e) => m.store.message = Some(Err(e)),
+                    }
+                }
+                muted(ui, format!("Sharing: {}", mode.label()));
+            });
         });
         muted(ui, head.detail.clone());
         ui.add_space(6.0);

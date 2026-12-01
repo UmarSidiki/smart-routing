@@ -14,6 +14,16 @@ pub struct State {
     saved: Option<Result<String, String>>,
 }
 
+impl State {
+    /// Demo mode already has a finished health report; do not probe the real system.
+    pub fn demo() -> Self {
+        Self {
+            started: true,
+            saved: None,
+        }
+    }
+}
+
 pub fn show(ui: &mut Ui, m: &mut Model, st: &mut State) {
     title(
         ui,
@@ -38,14 +48,26 @@ pub fn show(ui: &mut Ui, m: &mut Model, st: &mut State) {
         }
         if busy {
             ui.spinner();
+            muted(ui, "Checking connections, service and kernel settings…");
         }
     });
     let Job::Done(health) = job else {
         return;
     };
+    let problems = health
+        .checks
+        .iter()
+        .filter(|c| c.level != Level::Ok)
+        .count();
     let fixes: Vec<sr_diag::Fix> = health.checks.iter().filter_map(|c| c.action).collect();
-    fix_bar(ui, m, &fixes);
+    fix_bar(ui, m, &fixes, problems);
     card(ui, |ui| {
+        if problems == 0 {
+            ui.colored_label(
+                theme::good(),
+                format!("{}  Everything checks out.", icons::CHECK_CIRCLE),
+            );
+        }
         for c in &health.checks {
             let (icon, color) = match c.level {
                 Level::Ok => (icons::CHECK_CIRCLE, theme::good()),
@@ -60,15 +82,25 @@ pub fn show(ui: &mut Ui, m: &mut Model, st: &mut State) {
                         RichText::new(c.name).font(egui::FontId::new(13.5, theme::semibold())),
                     );
                     ui.label(RichText::new(&c.detail).color(theme::muted()));
-                    if !c.fix.is_empty() {
-                        ui.label(RichText::new(format!("Fix: {}", c.fix)).color(color));
+                    if c.level != Level::Ok {
+                        let what = if c.fix.is_empty() {
+                            "What to do: see the message above.".to_owned()
+                        } else {
+                            format!("What to do: {}", c.fix)
+                        };
+                        ui.add(
+                            egui::Label::new(RichText::new(what).color(color))
+                                .wrap()
+                                .selectable(true),
+                        );
                     }
                 });
                 if let Some(action) = c.action {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add(primary_button(action.label())).clicked() {
+                        if ui.add(primary_button("Fix automatically")).clicked() {
                             jobs::start_fixes(m.ctx.clone(), vec![action], &m.fix, &m.health);
                         }
+                        muted(ui, action.label());
                     });
                 }
             });
@@ -80,7 +112,7 @@ pub fn show(ui: &mut Ui, m: &mut Model, st: &mut State) {
         ui.label(RichText::new("Support report").font(egui::FontId::new(14.5, theme::semibold())));
         muted(
             ui,
-            "Checks, connections and the recent log. Addresses are masked, so it is safe to share.",
+            "Checks, connections and the recent log. Addresses, network names, serials and your home path are masked, so it is safe to share.",
         );
         ui.horizontal(|ui| {
             if ui
@@ -105,7 +137,7 @@ pub fn show(ui: &mut Ui, m: &mut Model, st: &mut State) {
     });
 }
 
-fn fix_bar(ui: &mut Ui, m: &Model, fixes: &[sr_diag::Fix]) {
+fn fix_bar(ui: &mut Ui, m: &Model, fixes: &[sr_diag::Fix], problems: usize) {
     match jobs::get(&m.fix) {
         Job::Running(_) => {
             ui.horizontal(|ui| {
@@ -121,11 +153,30 @@ fn fix_bar(ui: &mut Ui, m: &Model, fixes: &[sr_diag::Fix]) {
         }
         Job::Idle => {}
     }
-    if fixes.len() > 1
-        && !jobs::is_running(&m.fix)
-        && ui.add(primary_button("Fix everything")).clicked()
-    {
-        jobs::start_fixes(m.ctx.clone(), fixes.to_vec(), &m.fix, &m.health);
+    if fixes.is_empty() {
+        if problems > 0 {
+            muted(
+                ui,
+                "No automatic fix for the remaining items. Follow “What to do” below.",
+            );
+        }
+        return;
+    }
+    if !jobs::is_running(&m.fix) {
+        ui.horizontal(|ui| {
+            let label = if fixes.len() == 1 {
+                "Fix automatically".to_owned()
+            } else {
+                format!("Fix all {} problems automatically", fixes.len())
+            };
+            if ui.add(primary_button(&label)).clicked() {
+                jobs::start_fixes(m.ctx.clone(), fixes.to_vec(), &m.fix, &m.health);
+            }
+            muted(
+                ui,
+                "Asks for your password through the desktop's permission prompt.",
+            );
+        });
     }
 }
 

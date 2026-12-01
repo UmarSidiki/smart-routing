@@ -81,7 +81,10 @@ impl Dialer for PlatformDialer {
             .get(link)
             .cloned();
         match up {
-            Some(up) => upstream::connect(&up, addr, timeout),
+            Some(up) => match up.via.as_deref() {
+                Some(via) => upstream::connect_via(&up, addr, timeout, via, &self.pinned),
+                None => upstream::connect(&up, addr, timeout),
+            },
             None => self.pinned.dial(link, addr, timeout),
         }
     }
@@ -115,7 +118,12 @@ impl Dialer for PlatformDialer {
             .get(link)
             .cloned();
         match up {
-            Some(up) => upstream::connect_host(&up, host, port, timeout),
+            Some(up) => match up.via.as_deref() {
+                Some(via) => {
+                    upstream::connect_host_via(&up, host, port, timeout, via, &self.pinned)
+                }
+                None => upstream::connect_host(&up, host, port, timeout),
+            },
             None => {
                 let addr = (host, port)
                     .to_socket_addrs()?
@@ -152,6 +160,7 @@ mod tests {
             kind: ProxyKind::Socks5,
             addr: proxy_addr,
             auth: None,
+            via: Some("lo".into()),
         };
         let table = upstream_table([]);
         let d = PlatformDialer::new(Arc::new(Pinned::new(sr_platform::host())), table.clone());

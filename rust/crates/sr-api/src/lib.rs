@@ -381,6 +381,7 @@ mod tests {
             addr: Some("10.0.0.2:1080".parse().unwrap()),
             user: None,
             pass: Some("secret".into()),
+            via: None,
         });
         let view = ConfigView::redacted(&config);
         assert!(view.config.proxies[0].pass.is_none());

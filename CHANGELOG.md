@@ -4,6 +4,15 @@
 
 The Rust workspace is 0.3.0, so an upgrade sorts after the last Python release (0.2.0).
 
+- Speed test works again: it measures real adapters only (never a phone-proxy slot), skips connections that are off or kept for a proxy, reads a plain stream instead of a huge `Range` that Cloudflare answers with 403, and uses a 50 MB test file. `sr speedtest --links a,b` picks connections.
+- Health can fix more: a prominent **Fix automatically** button for every fixable check (even one), a **Restart service** action, a clear "What to do" block for every problem, detection of an older (Python) daemon still running as the service, and `sr doctor --fix`.
+- Phone proxies are pinned to the adapter that reaches them, so VPN mode's `sr0` routes cannot swallow the hop to the phone. The service's 15 s phone check pauses after 3 failures and resumes after 2 successes; the 120 s handshake stays as the deeper check.
+- Scan reports the NetworkManager/USB-serial network name, and the Proxy page accepts a port for a trusted-network proxy.
+- Home has a Sharing switch (off, route mode, VPN mode) and says "sharing" only when traffic is really shared.
+- `sr install` now copies the user's own config on first install and restarts the service, so replacing an older daemon keeps the settings that were already in the window.
+- Config no longer writes `proxies = []`/`apps = []`, so adding `[[proxies]]` or `[[apps]]` by hand is valid.
+- New demo and screenshot modes (`--demo`, `--light`, `--screenshot FILE`) and refreshed images for Home (dark and light), Apps, Proxy, Settings and Health.
+
 - Phone proxies follow proxy networks: `[[proxies]]` takes `networks` and `port` (or a fixed `addr`), finds the phone's gateway on the trusted network each round, probes it over that adapter, and reports "did not answer" in plain words. The adapter hosting a phone proxy is kept for the proxy alone.
 - Domain names through a phone proxy travel to the phone (SOCKS5 ATYP 3 / HTTP CONNECT host), so a browser behind the local proxy uses the phone's mobile DNS instead of resolving names on the computer.
 - App rules: `[[apps]]` picks the connections an app may use, an optional backup and a per-app speed cap. In VPN mode the app behind each new connection is found from `/proc` (systemd scope or executable) and the rule is applied at the scheduler; `sr apps` lists the rules.
