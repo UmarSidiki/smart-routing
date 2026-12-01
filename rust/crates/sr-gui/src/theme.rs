@@ -51,13 +51,28 @@ pub fn on_accent() -> Color32 {
     pick(0x10151F, 0xFFFFFF)
 }
 pub fn good() -> Color32 {
-    pick(0x63C08F, 0x1B7F4F)
+    pick(0x63C08F, 0x12603A)
 }
 pub fn warn() -> Color32 {
-    pick(0xE3B259, 0xA86A0F)
+    pick(0xE3B259, 0x8A5306)
 }
 pub fn bad() -> Color32 {
-    pick(0xEA7872, 0xC23B33)
+    pick(0xEA7872, 0xB02E27)
+}
+
+/// One of the eight named connection colours, with a value for each appearance.
+pub fn swatch(name: &str) -> Color32 {
+    match name {
+        "teal" => pick(0x5FD3C4, 0x0E7C6B),
+        "amber" => pick(0xE8B961, 0xA86A0F),
+        "steel" => pick(0x9DB2C9, 0x4A6076),
+        "violet" => pick(0xB99BF2, 0x6A3FB8),
+        "rose" => pick(0xEE8FA9, 0xB33A5D),
+        "lime" => pick(0xA9D36B, 0x557A17),
+        "sky" => pick(0x77BDF0, 0x1E6FA8),
+        "slate" => pick(0x9A9AA6, 0x555563),
+        _ => muted(),
+    }
 }
 
 /// Family for headings and key numbers.
@@ -144,4 +159,51 @@ pub fn apply_colors(ctx: &egui::Context) {
     v.widgets.hovered.weak_bg_fill = hover;
     v.widgets.hovered.bg_fill = hover;
     ctx.set_visuals(v);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn linear(c: u8) -> f64 {
+        let s = c as f64 / 255.0;
+        if s <= 0.03928 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    fn luminance(c: Color32) -> f64 {
+        0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b())
+    }
+
+    fn contrast(a: Color32, b: Color32) -> f64 {
+        let (x, y) = (luminance(a), luminance(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn text_and_status_colours_pass_wcag_aa_in_both_themes() {
+        for dark in [false, true] {
+            set_dark(dark);
+            for background in [bg(), card(), sidebar()] {
+                for (label, colour) in [
+                    ("text", text()),
+                    ("muted", muted()),
+                    ("good", good()),
+                    ("warn", warn()),
+                    ("bad", bad()),
+                    ("accent", accent()),
+                ] {
+                    let ratio = contrast(colour, background);
+                    assert!(
+                        ratio >= 4.5,
+                        "{label} on a background has contrast {ratio:.2} (dark={dark})"
+                    );
+                }
+            }
+        }
+        set_dark(true);
+    }
 }

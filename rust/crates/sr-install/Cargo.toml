@@ -1,6 +1,6 @@
 [package]
 name = "sr-install"
-version = "0.1.0"
+version = "0.3.0"
 description = "Installer: places binaries, systemd unit, config and desktop entry on any Linux distro."
 edition.workspace = true
 license.workspace = true

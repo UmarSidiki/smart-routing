@@ -7,7 +7,8 @@
 | Rust 1.83+ (to build) | yes, from [rustup.rs](https://rustup.rs) | yes | yes |
 | `ip` (iproute2) | yes, the only runtime dependency | no | no |
 | systemd | for the background service | no | no |
-| root | `sr install`, `sr daemon`, `sr apply` only | no | no |
+| root | `sr install`, `sr daemon`, `sr apply`, `sr cleanup` only | no | no |
+| `/dev/net/tun` | VPN mode | no | no |
 
 On Linux the installer names the right package command if `ip` is missing: `sudo apt install iproute2`, `sudo dnf install iproute`, `sudo zypper install iproute2`, `doas apk add iproute2` or `sudo pacman -S iproute2`.
 
@@ -25,11 +26,14 @@ sudo ~/.local/bin/sr install      # installs the background service
 | File | What |
 |---|---|
 | `/usr/local/bin/sr`, `/usr/local/bin/smart-routing-gui` | the program |
-| `/etc/systemd/system/smart-routing.service` | the background service |
-| `/etc/smart-routing/config.toml` | default settings (never overwritten if it exists) |
+| `/etc/systemd/system/smart-routing.service` | the background service (hardened: no new privileges, strict system protection, only `/dev/net/tun`, a small capability set, `ExecStopPost=sr cleanup`) |
+| `/etc/smart-routing/config.toml` | default settings, mode 0600 (never overwritten if it exists) |
+| `/etc/smart-routing/users` | the uid that ran `sr install` (from `SUDO_UID`/`PKEXEC_UID`), allowed to change settings through the control socket |
 | `/usr/share/applications/smart-routing.desktop` | the menu entry |
 
-The window and `sr proxy`, `sr download`, `sr speedtest` work without the service and without root. The service is what applies kernel routes.
+`sr install` also writes `/run/smart-routing/control.sock` at run time and `/var/lib/smart-routing/usage.json` for allowances.
+
+The window and `sr proxy`, `sr download`, `sr speedtest` work without the service and without root. The service is what applies kernel routes and VPN mode; it owns `/etc/smart-routing/config.toml`, and the window sends changes over the control socket.
 
 Check it: `systemctl status smart-routing`, then `sr doctor`.
 
@@ -43,7 +47,12 @@ Run `target/release/sr proxy` (or the window's Proxy page) and point apps at `12
 
 ## Settings
 
-The window and the service read the same TOML file. The first one that exists is used: `~/.config/smart-routing/config.toml` (or `%APPDATA%` on Windows), then `/etc/smart-routing/config.toml`. The window saves to your own file when the system file is not writable. Missing keys use defaults.
+With the service running, both the window and `sr` read and save through
+`/run/smart-routing/control.sock`, and the service owns `/etc/smart-routing/config.toml` (0600).
+Without the service, the first file that exists is used: `~/.config/smart-routing/config.toml`
+(or `%APPDATA%` on Windows), then `/etc/smart-routing/config.toml`. Missing keys use defaults; a
+file without `mode` starts in VPN mode on Linux and route mode elsewhere. The format is in
+[the Rust workspace README](../rust/README.md#phone-as-an-extra-link).
 
 ## Update
 
@@ -57,8 +66,11 @@ sudo systemctl restart smart-routing
 ## Remove
 
 ```bash
-sudo sr uninstall                 # removes the program, the unit and the menu entry; keeps /etc/smart-routing/config.toml
+sudo sr cleanup                   # remove our routes, sr0 and IPv6 blocks now
+sudo sr uninstall                 # removes the program, the unit, the menu entry and the users file; keeps the config
 ./scripts/uninstall.sh            # removes the copies in ~/.local/bin
 ```
 
-Delete `/etc/smart-routing/` and `~/.config/smart-routing/` by hand if you also want the settings gone. Routes return to normal when the service stops and the network reconnects.
+Stopping the service runs `sr cleanup` through `ExecStopPost`, so routes return to normal
+immediately; a crash does the same. Delete `/etc/smart-routing/` and
+`~/.config/smart-routing/` by hand if you also want the settings gone.

@@ -4,7 +4,7 @@ use eframe::egui::{self, RichText};
 
 use crate::icons;
 use crate::model::Model;
-use crate::pages::{activity, health, home, proxy, settings, speed};
+use crate::pages::{activity, apps, health, home, proxy, settings, speed};
 use crate::theme;
 use crate::widgets::dot;
 use sr_config::Appearance;
@@ -12,6 +12,7 @@ use sr_config::Appearance;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Home,
+    Apps,
     Proxy,
     Speed,
     Health,
@@ -19,8 +20,9 @@ enum Page {
     Settings,
 }
 
-const NAV: [(Page, &str, &str); 6] = [
+const NAV: [(Page, &str, &str); 7] = [
     (Page::Home, icons::HOUSE, "Home"),
+    (Page::Apps, icons::APP_WINDOW, "Apps"),
     (Page::Proxy, icons::GLOBE_HEMISPHERE_WEST, "Proxy"),
     (Page::Speed, icons::GAUGE, "Speed test"),
     (Page::Health, icons::HEARTBEAT, "Health"),
@@ -32,7 +34,9 @@ pub struct App {
     model: Option<Model>,
     page: Page,
     proxy: proxy::State,
+    apps: apps::State,
     health: health::State,
+    activity: activity::State,
     themed: bool,
 }
 
@@ -42,7 +46,9 @@ impl App {
             model: None,
             page: start_page(),
             proxy: proxy::State::default(),
+            apps: apps::State::default(),
             health: health::State::default(),
+            activity: activity::State::default(),
             themed: false,
         }
     }
@@ -132,10 +138,11 @@ impl eframe::App for App {
                     .auto_shrink(false)
                     .show(ui, |ui| match self.page {
                         Page::Home => home::show(ui, model),
+                        Page::Apps => apps::show(ui, model, &mut self.apps),
                         Page::Proxy => proxy::show(ui, model, &mut self.proxy),
                         Page::Speed => speed::show(ui, model),
                         Page::Health => health::show(ui, model, &mut self.health),
-                        Page::Activity => activity::show(ui, model),
+                        Page::Activity => activity::show(ui, model, &mut self.activity),
                         Page::Settings => settings::show(ui, model),
                     });
             });

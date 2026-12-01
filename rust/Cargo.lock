@@ -3655,7 +3655,7 @@ dependencies = [
 
 [[package]]
 name = "sr-api"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3666,11 +3666,11 @@ dependencies = [
 
 [[package]]
 name = "sr-apps"
-version = "0.1.0"
+version = "0.3.0"
 
 [[package]]
 name = "sr-cli"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "serde_json",
  "sr-api",
@@ -3687,7 +3687,7 @@ dependencies = [
 
 [[package]]
 name = "sr-config"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "sr-core",
@@ -3696,14 +3696,14 @@ dependencies = [
 
 [[package]]
 name = "sr-core"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "sr-daemon"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "rustix 1.1.6",
  "serde_json",
@@ -3719,7 +3719,7 @@ dependencies = [
 
 [[package]]
 name = "sr-diag"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "sr-config",
  "sr-install",
@@ -3729,7 +3729,7 @@ dependencies = [
 
 [[package]]
 name = "sr-dl"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "reqwest",
  "sr-core",
@@ -3737,7 +3737,7 @@ dependencies = [
 
 [[package]]
 name = "sr-gui"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "eframe",
@@ -3754,14 +3754,14 @@ dependencies = [
 
 [[package]]
 name = "sr-install"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "sr-config",
 ]
 
 [[package]]
 name = "sr-linux"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3770,7 +3770,7 @@ dependencies = [
 
 [[package]]
 name = "sr-platform"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "rustix 1.1.6",
  "serde",
@@ -3781,7 +3781,7 @@ dependencies = [
 
 [[package]]
 name = "sr-proxy"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "serde_json",
@@ -3793,7 +3793,7 @@ dependencies = [
 
 [[package]]
 name = "sr-vpn"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "etherparse",
  "ipstack",

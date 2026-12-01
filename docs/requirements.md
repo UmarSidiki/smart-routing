@@ -8,7 +8,7 @@ What Smart Routing must do, and whether it does. "Tested" means unit or integrat
 |---|---|---|
 | 1 | Use several connections at once and survive one dropping | Linux: done, tested and run. macOS/Windows: via the proxy, compiles, **not run** |
 | 2 | Work on any Linux distribution with only `ip` installed | done; installer names the package for apt, dnf, zypper, apk, pacman |
-| 3 | No VPN, account, relay or telemetry | done |
+| 3 | No outside server, account, relay or telemetry (VPN mode is local) | done |
 | 4 | Detect connections automatically, including USB/Bluetooth phones | done, tested |
 | 5 | Pause a connection with no internet and bring it back | done, tested (probes 15 s up, 4 s down) |
 | 6 | Shares (Off, 1× to 5×), speed caps, auto weights | done, tested |
@@ -19,8 +19,15 @@ What Smart Routing must do, and whether it does. "Tested" means unit or integrat
 | 11 | Game mode (UDP stays on one link) | done, tested |
 | 12 | Health checks and a masked support report | done, tested |
 | 13 | Alerts and an activity list | done; alerts on Linux and macOS only |
-| 14 | A professional window: light and dark, plain words, status never by color alone | done; checked by screenshots on Linux |
+| 14 | A professional window: light and dark, plain words, status never by color alone | done; contrast test in CI, old screenshots |
 | 15 | Windows and macOS | compiles in CI; **not run on real machines** |
+| 16 | One engine in the service; window and `sr` are clients | done, tested over a temp socket |
+| 17 | VPN mode: every app through a local adapter, TCP and UDP, no server | done, unit tested; **not yet run on real hardware** |
+| 18 | Route mode balances IPv6, sets multipath hashing and `rp_filter`, restores them on stop | done, command tests |
+| 19 | Phone proxies follow trusted networks; the network is kept for the proxy; remote DNS | done, tested |
+| 20 | App rules: connections, backup and per-app cap | done; app lookup parsers tested, end-to-end not run |
+| 21 | Names, colours and data allowances per network | done, calendar and scheduler tested |
+| 22 | `sr cleanup` and `ExecStopPost` restore normal routing | done, command tests |
 
 ## Quality bar
 
@@ -30,7 +37,13 @@ What Smart Routing must do, and whether it does. "Tested" means unit or integrat
 
 ## Not done
 
-- Windows: the downloader cannot yet bind to an adapter (`reqwest` `.interface()` is Unix only); notifications.
+- VPN mode and app rules have not been exercised on real hardware; kernel tests in private network
+  namespaces are still to be added.
+- A phone proxy in **route mode** does not yet get its own `srp0` adapter; use VPN mode or the
+  local proxy there.
+- New screenshots and the `--demo`/`--screenshot` modes; the current images predate Apps and the
+  connection editor.
+- Windows: the downloader cannot yet bind to an adapter (`reqwest` `.interface()` is Unix only);
+  notifications.
 - Distro packages and signed macOS/Windows builds ([Packaging](packaging.md)).
-- Hardening options for the systemd unit.
 - Translations.

@@ -15,3 +15,4 @@ pub const LIST_BULLETS: &str = "\u{E2F2}";
 pub const FLOPPY_DISK: &str = "\u{E248}";
 pub const ARROW_CLOCKWISE: &str = "\u{E036}";
 pub const MAGNIFYING_GLASS: &str = "\u{E30C}";
+pub const APP_WINDOW: &str = "\u{E464}";

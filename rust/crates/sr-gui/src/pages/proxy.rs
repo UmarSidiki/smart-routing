@@ -15,6 +15,7 @@ pub struct State {
     name: String,
     kind: ProxyKind,
     addr: String,
+    networks: String,
     user: String,
     pass: String,
     form_error: Option<String>,
@@ -172,6 +173,7 @@ fn usage_card(ui: &mut Ui, m: &Model) {
         );
         for (label, text) in [
             ("SOCKS5 address", addr.clone()),
+            ("HTTP proxy", format!("http_proxy=http://{addr}")),
             ("Terminal", format!("export ALL_PROXY=socks5h://{addr}")),
             (
                 "curl",
@@ -246,6 +248,11 @@ fn phones_card(ui: &mut Ui, m: &mut Model, st: &mut State) {
                     .desired_width(170.0),
             );
             ui.add(
+                egui::TextEdit::singleline(&mut st.networks)
+                    .hint_text("or trusted networks, comma separated")
+                    .desired_width(220.0),
+            );
+            ui.add(
                 egui::TextEdit::singleline(&mut st.user)
                     .hint_text("user (optional)")
                     .desired_width(110.0),
@@ -274,16 +281,28 @@ fn add_proxy(m: &mut Model, st: &mut State) -> Result<(), String> {
     if m.store.config.proxies.iter().any(|p| p.name == name) {
         return Err(format!("There is already a proxy called {name}."));
     }
-    let addr: std::net::SocketAddr = st.addr.trim().parse().map_err(|_| {
-        "Address must look like 192.168.42.129:1080 (an IP, a colon and a port).".to_owned()
-    })?;
+    let networks: Vec<String> = st
+        .networks
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let (addr, port) = if networks.is_empty() {
+        let addr: std::net::SocketAddr = st.addr.trim().parse().map_err(|_| {
+            "Give an address like 192.168.42.129:1080, or a trusted network.".to_owned()
+        })?;
+        (Some(addr), addr.port())
+    } else {
+        (None, sr_config::DEFAULT_PROXY_PORT)
+    };
     let some = |s: &str| (!s.is_empty()).then(|| s.to_owned());
     m.store.config.proxies.push(ProxyConfig {
         name,
         kind: st.kind,
-        networks: Vec::new(),
-        port: addr.port(),
-        addr: Some(addr),
+        networks,
+        port,
+        addr,
         user: some(&st.user),
         pass: some(&st.pass),
     });

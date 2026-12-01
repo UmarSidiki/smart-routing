@@ -1,6 +1,6 @@
 [package]
 name = "sr-cli"
-version = "0.1.0"
+version = "0.3.0"
 description = "smart-routing command line (Rust)."
 edition.workspace = true
 license.workspace = true

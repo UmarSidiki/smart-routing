@@ -7,11 +7,17 @@ Today the only supported install is building from source (see [Installation](ins
 | Path | From |
 |---|---|
 | `/usr/bin/sr`, `/usr/bin/smart-routing-gui` | `cargo build --release` outputs |
-| `/usr/lib/systemd/system/smart-routing.service` | `sr-install` writes the unit text; a package should ship the same text with `ExecStart=/usr/bin/sr daemon` |
+| `/usr/lib/systemd/system/smart-routing.service` | `sr-install` writes the unit text; a package should ship the same text with `ExecStart=/usr/bin/sr daemon` and `ExecStopPost=/usr/bin/sr cleanup` |
 | `/usr/share/applications/smart-routing.desktop` | same, with `Exec=smart-routing-gui` |
-| `/etc/smart-routing/config.toml` | optional, marked as a config file so upgrades keep edits |
+| `/etc/smart-routing/config.toml` | optional, mode 0600 (it can hold proxy passwords), marked as a config file so upgrades keep edits |
+| `/etc/smart-routing/users` | optional; the uid allowed to change settings without root. `sr install` writes it from `SUDO_UID`; a package without it leaves changes to group/root policy |
+| `/usr/share/doc/smart-routing/THIRD-PARTY-NOTICES.md` | licences, including Apache-2.0 for `tun-rs` and `ipstack` |
 
-Runtime dependency: `iproute2` (Linux). Build dependencies: Rust 1.83+ and a C toolchain (the TLS library `ring` compiles C). Packages should not call `sr install`; they place the files themselves and let the distro enable the unit.
+Runtime dependency: `iproute2` (Linux). VPN mode needs `/dev/net/tun` and `CAP_NET_ADMIN` (the
+unit requests it), and so does route mode. Build dependencies: Rust 1.83+ and a C toolchain (the
+TLS library `ring` compiles C). Packages should not call `sr install`; they place the files
+themselves and let the distro enable the unit. The unit's sandbox expects
+`StateDirectory=smart-routing` and `RuntimeDirectory=smart-routing`, which systemd creates.
 
 ## Status by target
 

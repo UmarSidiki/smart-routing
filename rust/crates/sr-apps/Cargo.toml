@@ -1,6 +1,6 @@
 [package]
 name = "sr-apps"
-version = "0.1.0"
+version = "0.3.0"
 description = "Which app owns a flow: /proc/net tables, inode to pid, cgroup app ids and .desktop names."
 edition.workspace = true
 license.workspace = true

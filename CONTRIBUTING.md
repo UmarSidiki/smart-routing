@@ -33,11 +33,14 @@ cd smart-routing
 
 ```
 rust/crates/
-  sr-core      pure scheduler, limiter, download planner
-  sr-linux     link discovery, route plan, `ip route` commands
+  sr-core      pure scheduler, limiter, allowances, download planner
+  sr-linux     link discovery, route plan, `ip route` commands, identity
   sr-platform  Linux / macOS / Windows adapter
-  sr-daemon    probes, network events, engine, service loop
-  sr-proxy     SOCKS5 + HTTP CONNECT server, phone-proxy dialing
+  sr-api       control protocol and the socket client
+  sr-daemon    probes, events, engine, service loop, control socket
+  sr-proxy     SOCKS5 + HTTP proxy, upstreams and remote DNS
+  sr-vpn       VPN mode: sr0, per-flow TCP/UDP relays
+  sr-apps      /proc app lookup for app rules
   sr-dl        multi-link downloader, speed test
   sr-config    TOML config
   sr-diag      health checks and masked report
@@ -50,7 +53,7 @@ rust/crates/
 
 - Unit tests sit in each file's `tests` module or a `tests.rs` beside it. Pure logic is tested with a fake clock and no network.
 - Network tests use loopback only, never the internet.
-- Never run `sr apply` or `sr install` for real on your own machine to test a change; use `--dry-run` or the tests. They change your routes.
+- Never run `sr apply`, `sr install`, `sr daemon`, `sr cleanup` or the window against your real routing to test a change; use `--dry-run` or the tests. Kernel and TUN tests belong in a private network namespace (`unshare -Urn`) and must not touch the host's routes, config or journal.
 - CI runs `cargo fmt --check`, `cargo clippy -- -D warnings` and `cargo test` on Linux, macOS and Windows.
 
 ## Rules that keep the project safe

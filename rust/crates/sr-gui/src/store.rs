@@ -47,10 +47,6 @@ impl Store {
         }
     }
 
-    pub fn path(&self) -> &std::path::Path {
-        &self.path
-    }
-
     pub fn save(&mut self) {
         if let Some(client) = &self.client {
             let view = ConfigView {

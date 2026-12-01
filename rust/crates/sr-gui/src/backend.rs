@@ -184,6 +184,26 @@ impl Backend {
         }
     }
 
+    pub fn reset_usage(&mut self, link: &str) -> Result<(), String> {
+        match &mut self.kind {
+            Kind::Service { client, .. } => {
+                let reply = client
+                    .call(&Request::ResetUsage {
+                        link: link.to_owned(),
+                    })
+                    .map_err(|e| e.to_string())?;
+                if reply.ok {
+                    Ok(())
+                } else {
+                    Err(reply
+                        .error
+                        .unwrap_or_else(|| "the service refused the reset".into()))
+                }
+            }
+            Kind::Embedded { .. } => Ok(()),
+        }
+    }
+
     pub fn stop_proxy(&mut self) {
         match &mut self.kind {
             Kind::Service {

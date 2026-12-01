@@ -1,6 +1,6 @@
 [package]
 name = "sr-config"
-version = "0.1.0"
+version = "0.3.0"
 description = "TOML configuration shared by the CLI, daemon, proxy and GUI."
 edition.workspace = true
 license.workspace = true

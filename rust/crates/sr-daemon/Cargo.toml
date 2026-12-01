@@ -1,6 +1,6 @@
 [package]
 name = "sr-daemon"
-version = "0.1.0"
+version = "0.3.0"
 description = "Smart Routing daemon: device-bound health probes, network-change events, locked route apply, and the engine tying them to sr-core."
 edition.workspace = true
 license.workspace = true

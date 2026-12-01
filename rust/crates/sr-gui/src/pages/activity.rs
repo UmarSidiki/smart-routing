@@ -8,20 +8,58 @@ use crate::model::Model;
 use crate::theme;
 use crate::widgets::{card, muted};
 
-pub fn show(ui: &mut Ui, m: &mut Model) {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Filter {
+    #[default]
+    All,
+    Problems,
+    Phone,
+}
+
+#[derive(Default)]
+pub struct State {
+    filter: Filter,
+}
+
+pub fn show(ui: &mut Ui, m: &mut Model, st: &mut State) {
     title(
         ui,
         "Activity",
         "What changed while Smart Routing was running.",
     );
+    ui.horizontal(|ui| {
+        for (filter, label) in [
+            (Filter::All, "All"),
+            (Filter::Problems, "Problems"),
+            (Filter::Phone, "Phone"),
+        ] {
+            if ui.selectable_label(st.filter == filter, label).clicked() {
+                st.filter = filter;
+            }
+        }
+    });
     card(ui, |ui| {
-        if m.feed.events.is_empty() {
+        let shown: Vec<_> = m
+            .feed
+            .events
+            .iter()
+            .rev()
+            .filter(|e| match st.filter {
+                Filter::All => true,
+                Filter::Problems => matches!(e.kind, Kind::Warn | Kind::Bad),
+                Filter::Phone => {
+                    let t = e.text.to_lowercase();
+                    t.contains("phone") || t.contains("cool")
+                }
+            })
+            .collect();
+        if shown.is_empty() {
             muted(
                 ui,
                 "Nothing yet. Connections dropping, returning or cooling down show up here.",
             );
         }
-        for e in m.feed.events.iter().rev() {
+        for e in shown {
             let (icon, color) = match e.kind {
                 Kind::Info => (icons::PLUS, theme::accent()),
                 Kind::Good => (icons::CHECK_CIRCLE, theme::good()),

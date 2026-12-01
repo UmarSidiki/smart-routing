@@ -4,15 +4,18 @@ Cargo workspace. The scheduling logic is pure and tested without a network; the 
 
 | Crate | Role |
 |---|---|
-| `sr-core` | Scheduler (weighted least-busy flows, auto weights, health, phone cool-down, game mode), speed limiter, download planner (range blocks, hedging, backoff). No I/O. |
-| `sr-linux` | Link discovery from `ip -j`, route plan, `ip route` commands, weights file. |
+| `sr-core` | Scheduler (weighted least-busy flows, auto weights, health, phone cool-down, game mode, app allowed sets and backups), speed limiter (per link and per app), data-allowance calendar and usage, download planner (range blocks, hedging, backoff). No I/O. |
+| `sr-linux` | Link discovery from `ip -j` and sysfs, route plan, `ip route` commands, kernel settings, network identity (NetworkManager names and USB serials), weights file. |
 | `sr-platform` | OS adapter (Linux, macOS, Windows): links, counters, pinned dialing, Linux route apply with its lock. |
-| `sr-daemon` | Probes through each link, `ip monitor` events, the engine and service loop. |
-| `sr-proxy` | Local SOCKS5 proxy: every new connection leaves through the link the scheduler picks. |
+| `sr-api` | The control protocol: one snapshot, one config view (passwords redacted) and one command set, plus the Unix-socket client. |
+| `sr-daemon` | One engine: probes through each link, `ip monitor` events, the service loop, the control socket, usage counting and the snapshot every front end reads. |
+| `sr-proxy` | Local SOCKS5 + HTTP proxy: every new connection leaves through the link the scheduler picks. Plain HTTP forwarding, verified scan, hot-reloaded upstreams and remote DNS through a phone. |
+| `sr-vpn` | VPN mode: `sr0`, `/1` routes, per-flow TCP/UDP relays, ICMP echo, IPv6 policy and auto-pause. Linux only (empty stub elsewhere). |
+| `sr-apps` | Which app owns a flow: `/proc/net` tables, socket inode to pid, cgroup scope ids and `.desktop` names. Pure parsers with fixtures. |
 | `sr-dl` | Multi-link ranged downloader. |
-| `sr-config` | TOML config shared by everything. |
+| `sr-config` | TOML config shared by everything: links (network-keyed), proxies (proxy networks), app rules, mode. |
 | `sr-diag` | Health checks and the masked support report (`sr doctor`, `sr report`). |
-| `sr-install` | Installer: binaries, systemd unit, config, desktop entry. |
+| `sr-install` | Installer: binaries, hardened systemd unit, config (0600), users file, desktop entry. |
 | `sr-cli` | The `sr` command. |
 | `sr-gui` | The `smart-routing-gui` window (egui). |
 
@@ -27,35 +30,59 @@ The only runtime dependency is `ip` (iproute2); the installer tells you the pack
 
 ```sh
 sr links                       # connections found
-sr status                      # what the scheduler sees
-sr proxy                       # SOCKS5 on 127.0.0.1:1080, no root; set your browser to it
+sr status                      # the running service's live view
+sr on | off | mode vpn|routes  # sharing mode (the service applies it)
+sr apps                        # app rules
+sr proxy                       # SOCKS5 + HTTP on 127.0.0.1:1080, no root
 sr download URL [--links a,b]  # one file over all links at once
 sr set-share wlan0 3           # 0 turns a link off
 sr speedtest                   # each link, then all together
 sr doctor                      # checks, with a fix for each
 sr report                      # support report, addresses masked
 sr config                      # print the config
+sudo sr cleanup                # remove our routes/adapters, restore kernel settings
 sudo sr uninstall              # removes the program, keeps /etc/smart-routing/config.toml
 ```
 
-The proxy port speaks SOCKS5 and HTTP `CONNECT`, so `https_proxy=http://127.0.0.1:1080` works too (plain `http://` forwarding is refused; use SOCKS5). `curl http://127.0.0.1:1080/stats` returns live per-link JSON. If a destination's IPv6 path is dead, it falls back to IPv4.
+When the service runs, `sr status`, `set-share`, `config`, `apps`, `on`, `off` and `mode` go through `/run/smart-routing/control.sock`; without it they read or write the config file. The proxy port speaks SOCKS5 and HTTP, so `https_proxy` and `http_proxy=http://127.0.0.1:1080` both work. `curl http://127.0.0.1:1080/stats` returns live per-link JSON. If a destination's IPv6 path is dead, it falls back to IPv4.
 
 ### Phone as an extra link
 
-Turn on a SOCKS5 or HTTP proxy app on your phone (USB or Wi-Fi tethering), then list it in `config.toml`:
+Turn on a SOCKS5 or HTTP proxy app on your phone (USB or Wi-Fi tethering), then list the networks you trust in `config.toml`:
 
 ```toml
 [[proxies]]
-name = "phone"              # shown in `sr status` and the GUI
+name = "Pixel 8"            # shown in `sr status` and the GUI
 kind = "socks5"             # or "http"
-addr = "192.168.42.129:1080" # IP:port, no hostname
+networks = ["Pixel 8 hotspot", "Home-5G"]  # NetworkManager connection names
+port = 1080
 user = "me"                 # optional
 pass = "secret"             # optional
+
+# A fixed address also works:
+# addr = "192.168.42.129:1080"
 ```
 
-Proxies are probed every 120 s (phone cadence), cool down when `phone_cooling` is on, and take part in the scheduler and auto weights like any other link. They carry traffic only through `sr proxy` (they are never added to kernel routes). Restart `sr proxy` after adding or editing a `[[proxies]]` entry; domain names are resolved locally before being sent to the phone.
+Each round the engine finds the adapter on a trusted network, probes the proxy at that network's gateway over that adapter, and keeps the adapter for the proxy alone. Phone proxies are probed every 120 s, cool down when `phone_cooling` is on, and take part in shares and auto weights. Domain names go to the phone, so its mobile DNS is used. Changes apply without restarting the proxy.
 
-Config lives in `~/.config/smart-routing/config.toml` or `/etc/smart-routing/config.toml`; missing keys use defaults.
+Config lives in `~/.config/smart-routing/config.toml` or `/etc/smart-routing/config.toml` (0600); missing keys use defaults. A config without `mode` starts in VPN mode on Linux and route mode elsewhere.
+
+```toml
+mode = "vpn"                # or "route" / "off"
+[links."Home-5G"]           # keyed by network, adapter name falls back
+name = "Fast Wi-Fi"
+color = "teal"
+share = 3
+limit_mbit = 80.0
+allowance_gb = 20.0
+period = "week"             # day | week | month
+
+[[apps]]
+id = "org.mozilla.firefox"
+connections = ["Home-5G"]
+backup = "Pixel 8 hotspot"
+limit_mbit = 100.0
+```
 
 ## macOS and Windows
 
@@ -71,6 +98,6 @@ cd .. && ./scripts/test.sh     # fmt, clippy -D warnings, tests
 
 ## The window
 
-`smart-routing-gui` has six pages: **Home** (status in plain words, live graphs, a card per connection with share Off/1×–5× and speed cap, a welcome card on first run), **Proxy** (starts with the app; copy the settings, add a phone proxy by hand or press Scan to find it), **Speed test** (each link, then all together, then set shares from the result), **Health** (checks with one-click fixes for a missing `ip`, an uninstalled or stopped service, and a Fix everything button; copy or save a masked support report), **Activity** (what changed, plus the service log on Linux) and **Settings** (switches, IPv6, appearance Auto/Light/Dark, proxy address). It edits the same `config.toml` the service reads.
+`smart-routing-gui` has seven pages: **Home** (status in plain words, live graphs, a card per connection with its name, colour, Use switch, share, speed cap and allowance), **Apps** (per-app connection rules, backup and cap), **Proxy** (starts with the app; copy the settings, add a phone proxy by address or trusted network, press Scan to find one), **Speed test** (each link, then all together, then set shares from the result), **Health** (checks with one-click fixes, version match, VPN adapter and kernel settings; copy or save a masked support report), **Activity** (what changed, with All/Problems/Phone filters) and **Settings** (mode, switches, IPv6, appearance; changes save at once). With the service running the window reads and writes through its control socket; without it, the window runs the proxy itself over the user's config.
 
-`smart-routing-gui --page health` opens a page directly (names: home, proxy, speed-test, health, activity, settings). `./scripts/dev-run.sh` opens it from the source tree.
+`smart-routing-gui --page health` opens a page directly (names: home, apps, proxy, speed-test, health, activity, settings). `./scripts/dev-run.sh` opens it from the source tree.

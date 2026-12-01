@@ -1,6 +1,6 @@
 [package]
 name = "sr-linux"
-version = "0.1.0"
+version = "0.3.0"
 description = "Smart Routing Linux layer: link discovery from `ip -j`, route plan building and route commands."
 edition.workspace = true
 license.workspace = true

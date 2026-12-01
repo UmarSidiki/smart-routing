@@ -1,6 +1,6 @@
 [package]
 name = "sr-proxy"
-version = "0.1.0"
+version = "0.3.0"
 description = "Local SOCKS5 proxy that spreads each connection over the best link using the sr-core scheduler."
 edition.workspace = true
 license.workspace = true

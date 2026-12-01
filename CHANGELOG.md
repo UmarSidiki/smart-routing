@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 - 2026-12-02
+
+The Rust workspace is 0.3.0, so an upgrade sorts after the last Python release (0.2.0).
 
 - Phone proxies follow proxy networks: `[[proxies]]` takes `networks` and `port` (or a fixed `addr`), finds the phone's gateway on the trusted network each round, probes it over that adapter, and reports "did not answer" in plain words. The adapter hosting a phone proxy is kept for the proxy alone.
 - Domain names through a phone proxy travel to the phone (SOCKS5 ATYP 3 / HTTP CONNECT host), so a browser behind the local proxy uses the phone's mobile DNS instead of resolving names on the computer.

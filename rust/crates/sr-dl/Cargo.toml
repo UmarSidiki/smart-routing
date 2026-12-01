@@ -1,6 +1,6 @@
 [package]
 name = "sr-dl"
-version = "0.1.0"
+version = "0.3.0"
 description = "Multi-link range downloader: one file fetched over several connections pinned to different links."
 edition.workspace = true
 license.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "sr-gui"
-version = "0.1.0"
+version = "0.3.0"
 description = "Smart Routing desktop UI (egui)."
 edition.workspace = true
 license.workspace = true

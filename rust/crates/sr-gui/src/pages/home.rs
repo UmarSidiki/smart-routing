@@ -7,8 +7,10 @@ use crate::model::{Model, TOTAL};
 use crate::theme;
 use crate::view::{self, fmt_bytes, fmt_rate, Tone};
 use crate::widgets::{
-    big_number, card, chart, muted, pill, segmented, status_badge, tinted_card, tone_color, Line,
+    big_number, card, chart, dot, muted, pill, segmented, status_badge, tinted_card, toggle,
+    tone_color, Line,
 };
+use sr_core::allowance::Period;
 
 const CARD_MIN_WIDTH: f32 = 330.0;
 
@@ -116,8 +118,14 @@ fn link_card(ui: &mut Ui, m: &mut Model, s: &LinkSnapshot, paused: bool, off: bo
     let state = s.state[Family::V4.idx()];
     let tone = view::status_tone(state, paused, off);
     card(ui, |ui| {
+        let color = s.color.as_deref().unwrap_or_else(|| kind_color(s));
+        let title = s.display_name.as_deref().unwrap_or(&s.name);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(&s.name).size(14.5).strong());
+            dot(ui, theme::swatch(color));
+            ui.label(RichText::new(title).size(14.5).strong());
+            if title != s.name {
+                muted(ui, &s.name);
+            }
             if s.phone {
                 pill(ui, "PHONE", theme::accent());
             }
@@ -129,6 +137,30 @@ fn link_card(ui: &mut Ui, m: &mut Model, s: &LinkSnapshot, paused: bool, off: bo
             });
         });
         muted(ui, addresses(m, &s.name));
+        if let Some(a) = &s.allowance {
+            ui.horizontal(|ui| {
+                ui.label(format!(
+                    "{:.1} of {} GB this {}",
+                    a.used as f64 / 1e9,
+                    a.gb,
+                    a.period.label()
+                ));
+                if a.blocked {
+                    ui.colored_label(theme::bad(), "Data limit reached");
+                }
+            });
+            let mut bar = egui::ProgressBar::new(a.fraction.min(1.0) as f32)
+                .desired_height(6.0)
+                .desired_width(ui.available_width());
+            if a.fraction >= 1.0 {
+                bar = bar.fill(theme::bad());
+            } else if a.fraction >= 0.8 {
+                bar = bar.fill(theme::warn());
+            } else {
+                bar = bar.fill(theme::accent());
+            }
+            ui.add(bar);
+        }
         ui.horizontal(|ui| {
             big_number(ui, "DOWN", &fmt_rate(s.rate_in), theme::accent());
             ui.add_space(18.0);
@@ -156,7 +188,7 @@ fn link_card(ui: &mut Ui, m: &mut Model, s: &LinkSnapshot, paused: bool, off: bo
                 ],
             );
         }
-        controls(ui, m, &s.name);
+        controls(ui, m, s);
         muted(
             ui,
             format!(
@@ -194,23 +226,79 @@ fn addresses(m: &Model, name: &str) -> String {
     }
 }
 
-/// Share slider (0 turns the link off) and speed cap; saved as soon as the person lets go.
-fn controls(ui: &mut Ui, m: &mut Model, name: &str) {
-    let Some(link) = m.store.config.links.get_mut(name) else {
-        return;
-    };
+fn kind_color(s: &LinkSnapshot) -> &'static str {
+    if s.phone {
+        "amber"
+    } else if s.wireless {
+        "teal"
+    } else {
+        "steel"
+    }
+}
+
+/// The connection editor in place: use, name, colour, share, cap and allowance. Every change
+/// saves at once, so the service applies it on its next round.
+fn controls(ui: &mut Ui, m: &mut Model, s: &LinkSnapshot) {
+    let key = s.network.clone().unwrap_or_else(|| s.name.clone());
+    let mut link = m.store.config.links.get(&key).cloned().unwrap_or_default();
     let mut save = false;
     ui.horizontal(|ui| {
+        let mut on = link.in_use();
+        if toggle(ui, &mut on).changed() {
+            m.store.config.set_enabled(&key, on);
+            save = true;
+        }
+        ui.label("Use this connection");
+        ui.separator();
+        ui.label("Name");
+        let name = ui.add(
+            egui::TextEdit::singleline(link.name.get_or_insert_with(String::new))
+                .hint_text(&s.name)
+                .desired_width(130.0),
+        );
+        if name.lost_focus() {
+            if link.name.as_deref() == Some("") || link.name.as_deref() == Some(s.name.as_str()) {
+                link.name = None;
+            }
+            save = true;
+        }
+        egui::ComboBox::from_id_salt(("color", &s.name))
+            .selected_text(link.color.as_deref().unwrap_or(kind_color(s)))
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(link.color.is_none(), "default")
+                    .clicked()
+                {
+                    link.color = None;
+                    save = true;
+                }
+                for color in sr_config::COLORS {
+                    if ui
+                        .selectable_label(link.color.as_deref() == Some(color), color)
+                        .clicked()
+                    {
+                        link.color = Some(color.to_owned());
+                        save = true;
+                    }
+                }
+            });
+    });
+    ui.horizontal(|ui| {
         ui.label("Share");
-        let options = [
-            (0, "Off"),
-            (1, "1×"),
-            (2, "2×"),
-            (3, "3×"),
-            (4, "4×"),
-            (5, "5×"),
-        ];
-        save |= segmented(ui, &mut link.share, &options);
+        ui.add_enabled_ui(!m.store.config.auto_weights, |ui| {
+            let options = [
+                (0, "Off"),
+                (1, "1×"),
+                (2, "2×"),
+                (3, "3×"),
+                (4, "4×"),
+                (5, "5×"),
+            ];
+            save |= segmented(ui, &mut link.share, &options);
+        });
+        if m.store.config.auto_weights {
+            muted(ui, "Balance by measured speed is on");
+        }
     });
     ui.horizontal(|ui| {
         ui.label("Speed cap");
@@ -227,7 +315,41 @@ fn controls(ui: &mut Ui, m: &mut Model, name: &str) {
         );
         save |= r.drag_stopped() || (r.changed() && !r.dragged());
     });
+    ui.horizontal(|ui| {
+        ui.label("Allowance");
+        let r = ui.add(
+            egui::DragValue::new(&mut link.allowance_gb)
+                .range(0.0..=10_000.0)
+                .custom_formatter(|v, _| {
+                    if v == 0.0 {
+                        "none".into()
+                    } else {
+                        format!("{v:.0} GB")
+                    }
+                }),
+        );
+        save |= r.drag_stopped() || (r.changed() && !r.dragged());
+        egui::ComboBox::from_id_salt(("period", &s.name))
+            .selected_text(link.period.label())
+            .show_ui(ui, |ui| {
+                for period in [Period::Day, Period::Week, Period::Month] {
+                    if ui
+                        .selectable_label(link.period == period, period.label())
+                        .clicked()
+                    {
+                        link.period = period;
+                        save = true;
+                    }
+                }
+            });
+        if link.allowance_gb > 0.0 && ui.small_button("Reset usage").clicked() {
+            if let Err(e) = m.backend.reset_usage(&key) {
+                m.store.message = Some(Err(e));
+            }
+        }
+    });
     if save {
+        m.store.config.links.insert(key, link);
         m.store.save();
     }
 }
