@@ -75,6 +75,7 @@ pub fn parse_links(json: &str) -> Result<Vec<(Interface, u32)>, String> {
                     .collect(),
                 gateway: r.gateway.filter(|g| !g.is_empty() && g != "0.0.0.0"),
                 name: r.name,
+                ..Interface::default()
             };
             (iface, r.index)
         })

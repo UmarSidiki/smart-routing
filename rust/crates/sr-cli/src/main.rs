@@ -39,6 +39,7 @@ fn main() -> ExitCode {
         Some("proxy") => proxy(&args),
         Some("install") => install(),
         Some("uninstall") => uninstall(),
+        Some("cleanup") => cleanup(),
         Some("status") => status(),
         Some("set-share") => set_share(&args),
         Some("config") => show_config(),
@@ -57,7 +58,7 @@ fn main() -> ExitCode {
             Err(e) => fail(&e),
         },
         _ => {
-            eprintln!("usage: sr <links|plan|apply [--dry-run]|download URL [-o FILE] [--links a,b]|proxy [--listen ADDR]|scan|install|uninstall|status|set-share LINK N|config|doctor|report|speedtest [URL]|daemon> [--json]");
+            eprintln!("usage: sr <links|plan|apply [--dry-run]|download URL [-o FILE] [--links a,b]|proxy [--listen ADDR]|scan|install|uninstall|cleanup|status|set-share LINK N|config|doctor|report|speedtest [URL]|daemon> [--json]");
             ExitCode::from(2)
         }
     }
@@ -121,6 +122,7 @@ fn download(args: &[String]) -> ExitCode {
                 &service::load_weights(&service::load_config(&|m| eprintln!("smart-routing: {m}"))),
                 &HashSet::new(),
                 false,
+                sr_core::scheduler::V6Mode::Auto,
             );
             p.uplinks.into_iter().map(|u| u.name).collect()
         }
@@ -200,6 +202,7 @@ fn proxy(args: &[String]) -> ExitCode {
     let mut engine = Engine::new(Arc::new(SystemClock::new()), 0x5eed);
     let scheduler = Arc::clone(&engine.scheduler);
     let pinned = Arc::clone(&engine.pinned);
+    let upstreams = Arc::clone(&engine.upstreams);
     if let Err(e) = service::run_once(&mut engine, false) {
         return fail(&e);
     }
@@ -213,10 +216,29 @@ fn proxy(args: &[String]) -> ExitCode {
     eprintln!("smart-routing: SOCKS5 proxy on {listen}");
     let proxy = Arc::new(Proxy::new(
         scheduler,
-        Arc::new(PlatformDialer::new(pinned, service::upstreams(&config))),
+        Arc::new(PlatformDialer::new(pinned, upstreams)),
         Duration::from_secs(8),
     ));
     proxy.serve(listener);
+    ExitCode::SUCCESS
+}
+
+/// Put normal routing back: remove our route, the IPv6 blocks and our adapters, and restore the
+/// kernel settings the service changed. Runs after the service stops (systemd `ExecStopPost`).
+fn cleanup() -> ExitCode {
+    if !cfg!(target_os = "linux") {
+        return fail("cleanup is Linux-only");
+    }
+    if !service::is_root() {
+        return fail("cleanup needs root (run with sudo)");
+    }
+    for args in sr_linux::route_cmd::cleanup_commands() {
+        let _ = std::process::Command::new("ip").args(&args).status();
+    }
+    match sr_linux::sysctl::restore(std::path::Path::new("/")) {
+        Ok(n) => println!("Routing is back to normal; {n} kernel setting(s) restored."),
+        Err(e) => println!("Routing is back to normal; kernel settings not restored: {e}"),
+    }
     ExitCode::SUCCESS
 }
 

@@ -21,6 +21,9 @@ pub struct Facts {
     pub config_found: bool,
     pub version: String,
     pub os: String,
+    /// `net.ipv4.fib_multipath_hash_policy` and its IPv6 twin, as read from `/proc/sys`.
+    pub hash_v4: Option<String>,
+    pub hash_v6: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -202,6 +205,24 @@ fn linux_checks(f: &Facts) -> Vec<Check> {
             "",
         ),
     });
+    if f.service_installed {
+        let both = f.hash_v4.as_deref() == Some("1") && f.hash_v6.as_deref() == Some("1");
+        out.push(if both {
+            check(
+                "Multipath hashing",
+                Level::Ok,
+                "Every connection to one server can use a different connection.",
+                "",
+            )
+        } else {
+            check(
+                "Multipath hashing",
+                Level::Warn,
+                "Off: every connection to one server uses the same link.",
+                "Restart the background service; it sets the kernel policy when route mode starts.",
+            )
+        });
+    }
     out
 }
 

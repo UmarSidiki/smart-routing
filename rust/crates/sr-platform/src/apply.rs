@@ -27,14 +27,16 @@ impl IpRunner for SystemIp {
             .output()
             .map_err(|e| format!("ip: {e}"))?;
         if out.status.success() {
-            Ok(())
-        } else {
-            Err(format!(
-                "ip {} failed: {}",
-                args.join(" "),
-                String::from_utf8_lossy(&out.stderr).trim()
-            ))
+            return Ok(());
         }
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        // Deleting a route or adapter that is already gone is the desired end state.
+        if args.iter().any(|a| a == "del")
+            && (stderr.contains("No such file or directory") || stderr.contains("No such process"))
+        {
+            return Ok(());
+        }
+        Err(format!("ip {} failed: {}", args.join(" "), stderr.trim()))
     }
 }
 

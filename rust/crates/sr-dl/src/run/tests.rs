@@ -45,6 +45,7 @@ impl Fetcher for Fake {
         Ok(Meta {
             len: self.len,
             ranges: self.ranges,
+            validator: None,
         })
     }
 
@@ -54,6 +55,7 @@ impl Fetcher for Fake {
         _: &str,
         start: u64,
         end: u64,
+        _: Option<&Meta>,
         sink: Sink,
     ) -> Result<(), FetchError> {
         self.calls[link].fetch_add(1, Ordering::Relaxed);
@@ -62,6 +64,7 @@ impl Fetcher for Fake {
                 status: Some(404),
                 retry_after: None,
                 msg: "gone".into(),
+                permanent: false,
             });
         }
         for off in (start..end).step_by(4096) {

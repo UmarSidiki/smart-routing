@@ -125,6 +125,7 @@ mod tests {
             weight: [1.0, 1.0],
             peak: [0.0, 0.0],
             present: true,
+            usable: true,
             active: 0,
             total: 0,
             failed: 0,

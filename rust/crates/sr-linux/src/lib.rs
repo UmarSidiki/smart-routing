@@ -6,4 +6,5 @@ pub mod discovery;
 pub mod model;
 pub mod plan;
 pub mod route_cmd;
+pub mod sysctl;
 pub mod weights;

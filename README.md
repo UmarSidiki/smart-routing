@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/UmarSidiki/smart-routing/actions/workflows/ci.yml/badge.svg)](https://github.com/UmarSidiki/smart-routing/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Rust](https://img.shields.io/badge/rust-1.82%2B-orange)
+![Rust](https://img.shields.io/badge/rust-1.83%2B-orange)
 ![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey)
 
 Plug in Ethernet, join Wi-Fi, tether a phone. Smart Routing spreads your internet activity across all of them. You get more total speed, and if one connection drops, the others keep going. No VPN, no account, no data cap, and your traffic never passes through anyone else's server.
@@ -38,7 +38,7 @@ Windows and macOS have no weighted multipath routes. There, the local proxy does
 
 ## Install
 
-You need [Rust](https://rustup.rs) 1.82 or newer and, on Linux, `ip` (iproute2). The installer tells you the right package command for apt, dnf, zypper, apk or pacman if `ip` is missing.
+You need [Rust](https://rustup.rs) 1.83 or newer and, on Linux, `ip` (iproute2). The installer tells you the right package command for apt, dnf, zypper, apk or pacman if `ip` is missing.
 
 ```bash
 git clone https://github.com/UmarSidiki/smart-routing.git

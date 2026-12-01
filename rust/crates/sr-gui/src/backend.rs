@@ -15,7 +15,7 @@ use sr_daemon::engine::Engine;
 use sr_daemon::service;
 use sr_linux::model::{Interface, RoutePlan};
 use sr_platform::Pinned;
-use sr_proxy::dial::PlatformDialer;
+use sr_proxy::dial::{PlatformDialer, UpstreamTable};
 use sr_proxy::server::Proxy;
 
 const ROUND: Duration = Duration::from_secs(2);
@@ -36,6 +36,7 @@ pub struct Backend {
     rx: Receiver<Snapshot>,
     scheduler: Arc<Mutex<Scheduler>>,
     pinned: Arc<Pinned>,
+    upstreams: UpstreamTable,
     proxy: Option<ProxyRun>,
 }
 
@@ -48,6 +49,7 @@ impl Backend {
         let mut engine = Engine::new(Arc::new(SystemClock::new()), 0x5eed);
         let scheduler = Arc::clone(&engine.scheduler);
         let pinned = Arc::clone(&engine.pinned);
+        let upstreams = Arc::clone(&engine.upstreams);
         let (tx, rx) = mpsc::channel();
         let worker_pinned = Arc::clone(&pinned);
         let worker_sched = Arc::clone(&scheduler);
@@ -74,6 +76,7 @@ impl Backend {
             rx,
             scheduler,
             pinned,
+            upstreams,
             proxy: None,
         }
     }
@@ -92,12 +95,11 @@ impl Backend {
         }
         let listener =
             TcpListener::bind(listen).map_err(|e| format!("cannot listen on {listen}: {e}"))?;
-        let config = service::load_config(&|_| {});
         let proxy = Arc::new(Proxy::new(
             Arc::clone(&self.scheduler),
             Arc::new(PlatformDialer::new(
                 Arc::clone(&self.pinned),
-                service::upstreams(&config),
+                Arc::clone(&self.upstreams),
             )),
             Duration::from_secs(8),
         ));

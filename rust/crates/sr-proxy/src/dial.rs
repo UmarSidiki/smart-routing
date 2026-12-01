@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use sr_platform::Pinned;
@@ -14,19 +14,32 @@ pub trait Dialer: Send + Sync {
     fn dial(&self, link: &str, addr: SocketAddr, timeout: Duration) -> io::Result<TcpStream>;
 }
 
+/// The upstream proxies by name. Shared with the engine, which refreshes it every round, so a
+/// proxy added or edited in the config is used without restarting anything.
+pub type UpstreamTable = Arc<RwLock<HashMap<String, Upstream>>>;
+
+pub fn upstream_table(upstreams: impl IntoIterator<Item = Upstream>) -> UpstreamTable {
+    let table = UpstreamTable::default();
+    set_upstreams(&table, upstreams);
+    table
+}
+
+/// Replace the table's contents.
+pub fn set_upstreams(table: &UpstreamTable, upstreams: impl IntoIterator<Item = Upstream>) {
+    let fresh = upstreams.into_iter().map(|u| (u.name.clone(), u)).collect();
+    *table.write().unwrap_or_else(|e| e.into_inner()) = fresh;
+}
+
 /// Real dialer: the platform pins each connection to its link, and links named after a
 /// configured upstream proxy go through that proxy instead.
 pub struct PlatformDialer {
     pinned: Arc<Pinned>,
-    upstreams: HashMap<String, Upstream>,
+    upstreams: UpstreamTable,
 }
 
 impl PlatformDialer {
-    pub fn new(pinned: Arc<Pinned>, upstreams: impl IntoIterator<Item = Upstream>) -> Self {
-        Self {
-            pinned,
-            upstreams: upstreams.into_iter().map(|u| (u.name.clone(), u)).collect(),
-        }
+    pub fn new(pinned: Arc<Pinned>, upstreams: UpstreamTable) -> Self {
+        Self { pinned, upstreams }
     }
 }
 
@@ -36,8 +49,14 @@ impl Dialer for PlatformDialer {
     }
 
     fn dial(&self, link: &str, addr: SocketAddr, timeout: Duration) -> io::Result<TcpStream> {
-        match self.upstreams.get(link) {
-            Some(up) => upstream::connect(up, addr, timeout),
+        let up = self
+            .upstreams
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(link)
+            .cloned();
+        match up {
+            Some(up) => upstream::connect(&up, addr, timeout),
             None => self.pinned.dial(link, addr, timeout),
         }
     }
@@ -50,7 +69,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_link_named_after_an_upstream_goes_through_it() {
+    fn a_link_named_after_an_upstream_goes_through_it_once_added() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let proxy_addr = l.local_addr().unwrap();
         std::thread::spawn(move || {
@@ -69,7 +88,18 @@ mod tests {
             addr: proxy_addr,
             auth: None,
         };
-        let d = PlatformDialer::new(Arc::new(Pinned::new(sr_platform::host())), [up]);
+        let table = upstream_table([]);
+        let d = PlatformDialer::new(Arc::new(Pinned::new(sr_platform::host())), table.clone());
+        assert!(
+            d.dial(
+                "phone",
+                "9.9.9.9:443".parse().unwrap(),
+                Duration::from_secs(1)
+            )
+            .is_err(),
+            "not configured yet"
+        );
+        set_upstreams(&table, [up]);
         assert!(d
             .dial(
                 "phone",

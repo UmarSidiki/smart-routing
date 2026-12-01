@@ -1,5 +1,5 @@
 use std::io::{self, Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -14,6 +14,8 @@ use crate::http::{self, Head};
 use crate::socks5::{self, Addr, Request};
 
 const FAIL_COOLDOWN_SECS: f64 = 10.0;
+/// A link that has no route or no address right now is left alone a little longer.
+const NO_PATH_COOLDOWN_SECS: f64 = 15.0;
 const COPY_BUF: usize = 32 << 10;
 
 pub struct Proxy {
@@ -41,32 +43,25 @@ impl Proxy {
 
     /// Accept connections forever, one thread each.
     pub fn serve(self: &Arc<Self>, listener: TcpListener) {
-        for stream in listener.incoming().flatten() {
-            let me = Arc::clone(self);
-            thread::spawn(move || {
-                let _ = me.handle(stream);
-            });
-        }
+        self.serve_until(listener, &AtomicBool::new(false));
     }
 
-    /// Like `serve`, but returns once `stop` is set (checked every 100 ms).
+    /// Like `serve`, but returns once `stop` is set and [`wake`] has been called with the
+    /// listener's address. `accept` blocks, so a new connection is taken the moment it arrives.
     pub fn serve_until(self: &Arc<Self>, listener: TcpListener, stop: &AtomicBool) {
-        if listener.set_nonblocking(true).is_err() {
-            return;
-        }
-        while !stop.load(Ordering::Relaxed) {
-            match listener.accept() {
-                Ok((stream, _)) => {
+        for stream in listener.incoming() {
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            match stream {
+                Ok(stream) => {
                     let me = Arc::clone(self);
                     thread::spawn(move || {
-                        let _ = stream.set_nonblocking(false);
                         let _ = me.handle(stream);
                     });
                 }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(100));
-                }
-                Err(_) => thread::sleep(Duration::from_millis(100)),
+                // Out of file handles or similar: wait a moment instead of spinning.
+                Err(_) => thread::sleep(Duration::from_millis(10)),
             }
         }
     }
@@ -130,17 +125,21 @@ impl Proxy {
                 Ok(stream) => return Ok((stream, lease, name)),
                 Err(e) => {
                     let mut s = lock(&self.scheduler);
-                    s.report_failure(lease.slot, family, FAIL_COOLDOWN_SECS);
-                    if e.kind() == io::ErrorKind::TimedOut {
+                    s.release(lease);
+                    if e.kind() == io::ErrorKind::ConnectionRefused {
+                        // The destination said no. Another link would hear the same, and this
+                        // link did nothing wrong.
+                        return Err(socks5::REP_REFUSED);
+                    }
+                    s.report_failure(lease.slot, family, cooldown_after(&e));
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::TimedOut | io::ErrorKind::HostUnreachable
+                    ) {
                         s.report_timeout(lease.slot, family);
                     }
-                    s.release(lease);
                     skip.push(lease.slot);
-                    code = if e.kind() == io::ErrorKind::ConnectionRefused {
-                        socks5::REP_REFUSED
-                    } else {
-                        socks5::REP_UNREACHABLE
-                    };
+                    code = socks5::REP_UNREACHABLE;
                 }
             }
         }
@@ -164,8 +163,9 @@ impl Proxy {
         let reply = |c: &mut TcpStream, status: &str, body: &str| {
             c.write_all(http::response(status, "text/plain", body).as_bytes())
         };
-        let (host, port) = match http::parse(&head) {
-            Head::Connect { host, port } => (host, port),
+        let (host, port, forward) = match http::parse(&head) {
+            Head::Connect { host, port } => (host, port, None),
+            Head::Forward { host, port, head } => (host, port, Some(head)),
             Head::Stats => {
                 return client.write_all(
                     http::response("200 OK", "application/json", &self.stats_json()).as_bytes(),
@@ -175,7 +175,7 @@ impl Proxy {
                 return reply(
                     &mut client,
                     "501 Not Implemented",
-                    "only CONNECT and GET /stats; use SOCKS5 for plain HTTP",
+                    "send CONNECT for https, an absolute http:// request, or GET /stats",
                 )
             }
         };
@@ -194,10 +194,16 @@ impl Proxy {
                 "no link could reach the destination",
             );
         };
-        client.write_all(http::ESTABLISHED.as_bytes())?;
-        self.pipe(&client, &remote, lease, &name);
+        let started = match forward {
+            None => client.write_all(http::ESTABLISHED.as_bytes()),
+            // The rewritten head goes first; the body, if any, follows through the pipe.
+            Some(head) => (&remote).write_all(head.as_bytes()),
+        };
+        if started.is_ok() {
+            self.pipe(&client, &remote, lease, &name);
+        }
         lock(&self.scheduler).release(lease);
-        Ok(())
+        started
     }
 
     /// Live numbers per link, for `GET /stats`.
@@ -280,6 +286,28 @@ impl Proxy {
         let _ = to.shutdown(Shutdown::Write);
         let _ = from.shutdown(Shutdown::Read);
     }
+}
+
+/// How long to keep new flows off a link after a dial through it failed.
+fn cooldown_after(e: &io::Error) -> f64 {
+    match e.kind() {
+        io::ErrorKind::NetworkUnreachable
+        | io::ErrorKind::NetworkDown
+        | io::ErrorKind::AddrNotAvailable => NO_PATH_COOLDOWN_SECS,
+        _ => FAIL_COOLDOWN_SECS,
+    }
+}
+
+/// Unblock a listener waiting in [`Proxy::serve_until`] once its stop flag is set.
+pub fn wake(addr: SocketAddr) {
+    let mut target = addr;
+    if target.ip().is_unspecified() {
+        target.set_ip(match addr {
+            SocketAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),
+            SocketAddr::V6(_) => Ipv6Addr::LOCALHOST.into(),
+        });
+    }
+    let _ = TcpStream::connect_timeout(&target, Duration::from_millis(500));
 }
 
 #[cfg(test)]

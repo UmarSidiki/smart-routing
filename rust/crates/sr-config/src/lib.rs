@@ -27,6 +27,16 @@ pub enum ProxyKind {
     Http,
 }
 
+impl ProxyKind {
+    /// The name people know, for screens and the command line.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Socks5 => "SOCKS5",
+            Self::Http => "HTTP",
+        }
+    }
+}
+
 /// An upstream proxy (usually a phone sharing its data) that is used as one more link.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProxyConfig {
@@ -42,7 +52,9 @@ pub struct ProxyConfig {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LinkConfig {
-    /// Relative traffic share; 0 turns the link off. Used when automatic weights are off.
+    /// Takes part in sharing. Off keeps the connection out without forgetting its share.
+    pub enabled: bool,
+    /// Relative traffic share, used when automatic weights are off. 0 also means off (older files).
     pub share: u32,
     /// Speed cap in Mbit/s for each direction; 0 means unlimited.
     pub limit_mbit: f64,
@@ -51,9 +63,17 @@ pub struct LinkConfig {
 impl Default for LinkConfig {
     fn default() -> Self {
         Self {
+            enabled: true,
             share: 1,
             limit_mbit: 0.0,
         }
+    }
+}
+
+impl LinkConfig {
+    /// Whether the connection takes part at all.
+    pub fn in_use(&self) -> bool {
+        self.enabled && self.share > 0
     }
 }
 
@@ -160,6 +180,16 @@ impl Config {
         self.links.entry(link.to_owned()).or_default().share = share;
     }
 
+    /// Switch a connection on or off. Switching on a connection whose share was 0 (the older way
+    /// to say "off") gives it share 1, so it really comes back.
+    pub fn set_enabled(&mut self, link: &str, on: bool) {
+        let l = self.links.entry(link.to_owned()).or_default();
+        l.enabled = on;
+        if on && l.share == 0 {
+            l.share = 1;
+        }
+    }
+
     pub fn settings(&self) -> Settings {
         Settings {
             auto: self.auto_weights,
@@ -174,10 +204,11 @@ impl Config {
         }
     }
 
+    /// Share per connection; 0 for a connection that is switched off.
     pub fn shares(&self) -> HashMap<String, u32> {
         self.links
             .iter()
-            .map(|(n, l)| (n.clone(), l.share))
+            .map(|(n, l)| (n.clone(), if l.in_use() { l.share } else { 0 }))
             .collect()
     }
 
@@ -236,6 +267,7 @@ mod tests {
         assert_eq!(
             c.links["wlan0"],
             LinkConfig {
+                enabled: true,
                 share: 3,
                 limit_mbit: 50.0
             }
@@ -265,6 +297,18 @@ mod tests {
         let caps = c.caps();
         assert_eq!(caps.get("a"), Some(&10.0));
         assert!(!caps.contains_key("b"));
+    }
+
+    #[test]
+    fn a_connection_switched_off_reports_share_zero_and_comes_back_on() {
+        let mut c =
+            Config::parse("[links.a]\nenabled = false\nshare = 3\n[links.b]\nshare = 0\n").unwrap();
+        assert_eq!(c.shares()["a"], 0);
+        assert_eq!(c.shares()["b"], 0);
+        c.set_enabled("a", true);
+        c.set_enabled("b", true);
+        assert_eq!(c.shares()["a"], 3, "the old share is kept");
+        assert_eq!(c.shares()["b"], 1, "an old share-0 off comes back at 1");
     }
 
     #[test]

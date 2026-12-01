@@ -93,7 +93,7 @@ pub fn scan() -> ExitCode {
         println!("no proxy answered on any connection");
     }
     for f in &found {
-        println!("{}: {:?} proxy at {}", f.link, f.kind, f.addr);
+        println!("{}: {} proxy at {}", f.link, f.kind.label(), f.addr);
     }
     ExitCode::SUCCESS
 }

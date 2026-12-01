@@ -4,7 +4,7 @@
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
-| Rust 1.82+ (to build) | yes, from [rustup.rs](https://rustup.rs) | yes | yes |
+| Rust 1.83+ (to build) | yes, from [rustup.rs](https://rustup.rs) | yes | yes |
 | `ip` (iproute2) | yes, the only runtime dependency | no | no |
 | systemd | for the background service | no | no |
 | root | `sr install`, `sr daemon`, `sr apply` only | no | no |

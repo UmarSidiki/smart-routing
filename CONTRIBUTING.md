@@ -25,7 +25,7 @@ Read [CONTEXT.md](CONTEXT.md) and [AGENTS.md](AGENTS.md). For a bigger change, o
 ```bash
 git clone https://github.com/UmarSidiki/smart-routing.git
 cd smart-routing
-./scripts/test.sh          # fmt, clippy -D warnings, tests (needs Rust 1.82+)
+./scripts/test.sh          # fmt, clippy -D warnings, tests (needs Rust 1.83+)
 ./scripts/dev-run.sh       # open the window from this folder
 ```
 

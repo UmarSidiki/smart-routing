@@ -33,13 +33,36 @@ impl From<&ProxyConfig> for Upstream {
     }
 }
 
+/// The proxy itself failed (no answer, login refused, bad reply): the link is at fault, so the
+/// caller tries another link. Only a refusal from the destination is `ConnectionRefused`.
 fn fail(msg: impl Into<String>) -> io::Error {
-    io::Error::new(io::ErrorKind::ConnectionRefused, msg.into())
+    io::Error::other(msg.into())
+}
+
+/// SOCKS5 reply codes (RFC 1928, section 6) as the error the destination itself would give.
+fn socks_error(code: u8) -> io::Error {
+    let kind = match code {
+        3 => io::ErrorKind::NetworkUnreachable,
+        4 => io::ErrorKind::HostUnreachable,
+        5 => io::ErrorKind::ConnectionRefused,
+        _ => io::ErrorKind::Other,
+    };
+    io::Error::new(kind, format!("proxy refused the connection (code {code})"))
 }
 
 /// Open a connection to `target` through the upstream proxy.
 pub fn connect(up: &Upstream, target: SocketAddr, timeout: Duration) -> io::Result<TcpStream> {
-    let mut s = TcpStream::connect_timeout(&up.addr, timeout)?;
+    let mut s = TcpStream::connect_timeout(&up.addr, timeout).map_err(|e| {
+        // "Refused" here means the proxy app is not listening: a link problem, not the site's answer.
+        let kind = match e.kind() {
+            io::ErrorKind::ConnectionRefused => io::ErrorKind::Other,
+            k => k,
+        };
+        io::Error::new(
+            kind,
+            format!("the proxy at {} did not answer: {e}", up.addr),
+        )
+    })?;
     s.set_read_timeout(Some(timeout))?;
     s.set_write_timeout(Some(timeout))?;
     s.set_nodelay(true)?;
@@ -101,10 +124,7 @@ fn socks5(
     let mut head = [0u8; 4];
     s.read_exact(&mut head)?;
     if head[1] != 0 {
-        return Err(fail(format!(
-            "proxy refused the connection (code {})",
-            head[1]
-        )));
+        return Err(socks_error(head[1]));
     }
     let skip = match head[3] {
         1 => 6,

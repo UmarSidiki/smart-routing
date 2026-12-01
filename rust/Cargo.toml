@@ -5,7 +5,7 @@ members = ["crates/sr-core", "crates/sr-linux", "crates/sr-daemon", "crates/sr-d
 [workspace.package]
 edition = "2021"
 license = "MIT"
-rust-version = "1.82"
+rust-version = "1.83"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

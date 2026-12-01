@@ -3,6 +3,7 @@
 use eframe::egui::{self, RichText, Ui};
 
 use crate::icons;
+use crate::jobs::{self, Job};
 use crate::model::Model;
 use crate::theme;
 use crate::widgets::{card, muted, primary_button};
@@ -26,15 +27,15 @@ pub fn show(ui: &mut Ui, m: &mut Model, connections: usize) {
         );
         step(
             ui,
-            true,
+            m.backend.proxy_listen().is_some(),
             "Open the Proxy page and start it",
             "Point your browser at it to use every connection.",
         );
         step(
             ui,
-            false,
+            matches!(jobs::get(&m.speed), Job::Done(_)),
             "Optional: run a speed test",
-            "It sets a fair share for each connection.",
+            "It can set a fair share for each connection.",
         );
         if ui
             .add(primary_button(&format!("{}  Got it", icons::CHECK_CIRCLE)))

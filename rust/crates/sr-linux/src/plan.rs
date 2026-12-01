@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::model::{Interface, RoutePlan, Uplink};
+use sr_core::scheduler::V6Mode;
+
+use crate::model::{Interface, RoutePlan, Uplink, V6Policy};
 
 /// Decide which links share the default route.
 ///
@@ -12,6 +14,7 @@ pub fn build(
     weights: &HashMap<String, u32>,
     paused: &HashSet<String>,
     health_on: bool,
+    v6: V6Mode,
 ) -> RoutePlan {
     let mut plan = RoutePlan::default();
     for i in interfaces
@@ -27,6 +30,7 @@ pub fn build(
         plan.uplinks.push(Uplink {
             name: i.name.clone(),
             gateway: Some(gw.clone()),
+            gateway6: i.gateway6.clone(),
             weight: w.unwrap_or(1).max(1),
         });
     }
@@ -52,6 +56,19 @@ pub fn build(
             plan.uplinks = kept;
         }
     }
+    plan.v6 = match v6 {
+        V6Mode::Off => V6Policy::Block,
+        V6Mode::On => V6Policy::Leave,
+        V6Mode::Auto => {
+            if plan.uplinks.is_empty() {
+                V6Policy::Leave
+            } else if plan.uplinks.iter().all(|u| u.gateway6.is_some()) {
+                V6Policy::Balance
+            } else {
+                V6Policy::Block
+            }
+        }
+    };
     plan
 }
 
@@ -82,6 +99,7 @@ mod tests {
             &w,
             &HashSet::new(),
             true,
+            V6Mode::Auto,
         );
         assert_eq!(
             p.uplinks
@@ -103,6 +121,7 @@ mod tests {
             &w,
             &HashSet::new(),
             true,
+            V6Mode::Auto,
         );
         assert_eq!(p.switched_off, ["wlan0"]);
         assert_eq!(p.uplinks.len(), 1);
@@ -115,14 +134,45 @@ mod tests {
             link("wlan0", Some("2.2.2.2")),
         ];
         let one = HashSet::from(["wlan0".to_owned()]);
-        let p = build(&ls, &HashMap::new(), &one, true);
+        let p = build(&ls, &HashMap::new(), &one, true, V6Mode::Auto);
         assert_eq!(
             (p.uplinks.len(), p.paused.clone()),
             (1, vec!["wlan0".to_owned()])
         );
         let both = HashSet::from(["wlan0".to_owned(), "eno1".to_owned()]);
-        assert_eq!(build(&ls, &HashMap::new(), &both, true).uplinks.len(), 2);
-        assert_eq!(build(&ls, &HashMap::new(), &one, false).uplinks.len(), 2);
+        assert_eq!(
+            build(&ls, &HashMap::new(), &both, true, V6Mode::Auto)
+                .uplinks
+                .len(),
+            2
+        );
+        assert_eq!(
+            build(&ls, &HashMap::new(), &one, false, V6Mode::Auto)
+                .uplinks
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn ipv6_follows_the_setting() {
+        let with6 = |name: &str, gw6: Option<&str>| {
+            let mut l = link(name, Some("1.1.1.1"));
+            l.gateway6 = gw6.map(Into::into);
+            l
+        };
+        let all = [
+            with6("eno1", Some("fe80::1")),
+            with6("wlan0", Some("fe80::2")),
+        ];
+        let mixed = [all[0].clone(), with6("wlan0", None)];
+        let policy =
+            |ls: &[Interface], mode| build(ls, &HashMap::new(), &HashSet::new(), true, mode).v6;
+        assert_eq!(policy(&mixed, V6Mode::Auto), V6Policy::Block);
+        assert_eq!(policy(&all, V6Mode::Auto), V6Policy::Balance);
+        assert_eq!(policy(&mixed, V6Mode::On), V6Policy::Leave);
+        assert_eq!(policy(&all, V6Mode::Off), V6Policy::Block);
+        assert_eq!(policy(&[], V6Mode::Auto), V6Policy::Leave);
     }
 
     #[test]
@@ -131,8 +181,14 @@ mod tests {
         down.state = "DOWN".into();
         let mut bare = link("wlan0", Some("2.2.2.2"));
         bare.ipv4.clear();
-        assert!(build(&[down, bare], &HashMap::new(), &HashSet::new(), true)
-            .uplinks
-            .is_empty());
+        assert!(build(
+            &[down, bare],
+            &HashMap::new(),
+            &HashSet::new(),
+            true,
+            V6Mode::Auto
+        )
+        .uplinks
+        .is_empty());
     }
 }

@@ -79,16 +79,18 @@ fn results(ui: &mut Ui, m: &mut Model, report: &Report) {
         );
         muted(
             ui,
-            "Gives faster connections a bigger share (1× to 5×). Connections that failed stay as they are.",
+            "Gives faster connections a bigger share (1× to 5×) and switches balancing from measured speed to these shares. Connections that failed stay as they are.",
         );
         let label = format!("{}  Set shares from this test", icons::CHECK_CIRCLE);
         if ui.add(primary_button(&label)).clicked() {
             for ((name, _), share) in report.per_link.iter().zip(shares) {
-                if let (Some(share), Some(link)) = (share, m.store.config.links.get_mut(name)) {
-                    link.share = share;
+                if let Some(share) = share {
+                    m.store.config.set_share(name, share);
                 }
             }
+            m.store.config.auto_weights = false;
             m.store.save();
+            m.store.message = Some(Ok("Shares set; balancing now follows your shares.".into()));
         }
         if let Some(Ok(t)) = &m.store.message {
             ui.colored_label(theme::good(), t);

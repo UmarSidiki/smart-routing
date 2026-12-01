@@ -1,5 +1,6 @@
 //! Gather `Facts` from the running system.
 
+use std::path::Path;
 use std::process::Command;
 
 use crate::Facts;
@@ -13,7 +14,8 @@ fn service_active() -> Option<bool> {
 }
 
 pub fn facts(interfaces: Vec<sr_linux::model::Interface>, is_root: bool) -> Facts {
-    let layout = sr_install::Layout::new(std::path::Path::new("/"));
+    let layout = sr_install::Layout::new(Path::new("/"));
+    let (hash_v4, hash_v6) = sr_linux::sysctl::hash_policies(Path::new("/"));
     Facts {
         interfaces,
         is_root,
@@ -25,6 +27,8 @@ pub fn facts(interfaces: Vec<sr_linux::model::Interface>, is_root: bool) -> Fact
         config_found: sr_config::default_path().exists(),
         version: env!("CARGO_PKG_VERSION").into(),
         os: std::env::consts::OS.into(),
+        hash_v4,
+        hash_v6,
     }
 }
 

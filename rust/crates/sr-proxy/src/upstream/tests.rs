@@ -134,6 +134,11 @@ fn socks5_login_works_and_a_wrong_password_is_an_error() {
     )
     .unwrap_err();
     assert!(err.to_string().contains("username or password"), "{err}");
+    assert_ne!(
+        err.kind(),
+        std::io::ErrorKind::ConnectionRefused,
+        "a login problem is the link's fault, not the site's answer"
+    );
 }
 
 #[test]
@@ -146,6 +151,23 @@ fn socks5_refusal_is_an_error() {
     )
     .unwrap_err();
     assert!(err.to_string().contains("code 5"), "{err}");
+    assert_eq!(err.kind(), std::io::ErrorKind::ConnectionRefused);
+}
+
+#[test]
+fn a_proxy_that_is_not_listening_is_a_link_problem() {
+    let dead = {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap()
+    };
+    let err = connect(
+        &up(ProxyKind::Socks5, dead, None),
+        "1.2.3.4:80".parse().unwrap(),
+        T,
+    )
+    .unwrap_err();
+    assert_ne!(err.kind(), std::io::ErrorKind::ConnectionRefused);
+    assert!(err.to_string().contains("did not answer"), "{err}");
 }
 
 #[test]

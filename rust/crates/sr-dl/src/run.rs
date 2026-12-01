@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use sr_core::download::{backoff, Plan, START_STREAMS_PER_NETWORK};
 use sr_core::limits::{Direction, Limits};
 
-use crate::fetch::{FetchError, Fetcher};
+use crate::fetch::{FetchError, Fetcher, Meta};
 
 #[cfg(unix)]
 fn write_at(file: &std::fs::File, data: &[u8], offset: u64) -> std::io::Result<()> {
@@ -59,6 +59,7 @@ struct Shared<'a> {
     last_error: Mutex<Option<String>>,
     on_progress: &'a (dyn Fn(u64, u64) + Sync),
     total: u64,
+    meta: Meta,
     max_attempts: u32,
 }
 
@@ -116,7 +117,7 @@ impl Shared<'_> {
             more
         };
         self.fetcher
-            .get_range(link, self.url, start, end, &mut sink)
+            .get_range(link, self.url, start, end, Some(&self.meta), &mut sink)
     }
 
     fn stream(&self, link: usize) {
@@ -216,6 +217,7 @@ pub fn download(
         last_error: Mutex::new(None),
         on_progress,
         total: meta.len,
+        meta: meta.clone(),
         max_attempts: opts.max_attempts,
     };
     thread::scope(|s| {

@@ -8,7 +8,8 @@ pub fn systemd_unit(bin_dir: &Path) -> String {
          After=network-online.target\n\
          Wants=network-online.target\n\n\
          [Service]\n\
-         ExecStart={}/sr daemon\n\
+         ExecStart={0}/sr daemon\n\
+         ExecStopPost={0}/sr cleanup\n\
          Restart=on-failure\n\
          RestartSec=3\n\n\
          [Install]\n\
@@ -39,6 +40,7 @@ mod tests {
     fn unit_runs_the_daemon_from_the_bin_dir() {
         let u = systemd_unit(Path::new("/opt/x"));
         assert!(u.contains("ExecStart=/opt/x/sr daemon\n"));
+        assert!(u.contains("ExecStopPost=/opt/x/sr cleanup\n"));
         assert!(u.contains("WantedBy=multi-user.target"));
     }
 

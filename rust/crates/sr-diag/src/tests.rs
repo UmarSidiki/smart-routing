@@ -9,6 +9,7 @@ fn nic(name: &str, gw: bool) -> Interface {
         gateway: gw.then(|| "192.168.1.1".into()),
         candidate: true,
         tun: false,
+        ..Interface::default()
     }
 }
 
@@ -24,6 +25,8 @@ fn healthy() -> Facts {
         config_found: true,
         version: "1".into(),
         os: "linux".into(),
+        hash_v4: Some("1".into()),
+        hash_v6: Some("1".into()),
     }
 }
 
@@ -71,6 +74,16 @@ fn scrub_leaves_times_and_plain_words_alone() {
         redact::scrub("12:30:45 started v1.2 ok."),
         "12:30:45 started v1.2 ok."
     );
+}
+
+#[test]
+fn multipath_hashing_off_is_a_warning() {
+    let mut f = healthy();
+    f.hash_v4 = Some("0".into());
+    let c = run_checks(&f);
+    let hash = c.iter().find(|c| c.name == "Multipath hashing").unwrap();
+    assert_eq!(hash.level, Level::Warn);
+    assert!(hash.detail.starts_with("Off"));
 }
 
 #[test]

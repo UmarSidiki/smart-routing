@@ -130,7 +130,7 @@ fn scan_card(ui: &mut Ui, m: &mut Model) {
             let known = m.store.config.proxies.iter().any(|p| p.addr == f.addr);
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&f.link).strong());
-                muted(ui, format!("{:?} · {}", f.kind, f.addr));
+                muted(ui, format!("{} · {}", f.kind.label(), f.addr));
                 if known {
                     muted(ui, "added");
                 } else if ui.add(primary_button("Add")).clicked() {
@@ -202,7 +202,7 @@ fn phones_card(ui: &mut Ui, m: &mut Model, st: &mut State) {
             ui.horizontal(|ui| {
                 pill(ui, "PHONE", theme::accent());
                 ui.label(RichText::new(&p.name).strong());
-                muted(ui, format!("{:?} · {}", p.kind, p.addr));
+                muted(ui, format!("{} · {}", p.kind.label(), p.addr));
                 if ui.small_button("Remove").clicked() {
                     remove = Some(i);
                 }

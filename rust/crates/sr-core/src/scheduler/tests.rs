@@ -11,6 +11,7 @@ fn nic(name: &str, index: u32, phone: bool) -> NicSpec {
         ip6: None,
         weight: 1.0,
         phone,
+        usable: true,
     }
 }
 
@@ -334,4 +335,41 @@ fn capped_link_peak_is_clamped() {
     }
     let peak = s.snapshot().iter().find(|x| x.name == "a").unwrap().peak[0];
     assert!(peak <= 8.0 * BYTES_PER_MBIT + 1.0, "peak={peak}");
+}
+
+#[test]
+fn a_connection_that_is_off_gets_no_flows_and_no_probes() {
+    let mut off = nic("off", 2, true);
+    off.usable = false;
+    let (mut s, clock) = setup(static_settings(), &[nic("on", 1, false), off.clone()]);
+    let on_id = s.slot_id("on").unwrap();
+    for _ in 0..10 {
+        let lease = s.acquire(Family::V4, &[], None).unwrap();
+        assert_eq!(lease.slot, on_id);
+    }
+    clock.advance(PROBE_EVERY_PHONE + 1.0);
+    assert!(s.probes_due().iter().all(|(id, _)| *id == on_id));
+    let stats = s.snapshot();
+    let row = stats.iter().find(|x| x.name == "off").unwrap();
+    assert!(row.present && !row.usable);
+}
+
+#[test]
+fn a_connection_that_is_off_never_carries_a_flow_even_alone() {
+    let mut off = nic("off", 1, false);
+    off.usable = false;
+    let (mut s, _) = setup(static_settings(), &[off]);
+    assert!(s.acquire(Family::V4, &[], None).is_none());
+}
+
+#[test]
+fn a_connection_that_is_off_does_not_block_ipv6() {
+    let mut a = nic("a", 1, false);
+    a.ip6 = Some("2001:db8::1".parse().unwrap());
+    let mut off = nic("b", 2, false);
+    off.usable = false;
+    let (mut s, _) = setup(Settings::default(), &[a, off]);
+    let a_id = s.slot_id("a").unwrap();
+    s.report_probe(a_id, Family::V6, true);
+    assert!(s.v6_allowed());
 }

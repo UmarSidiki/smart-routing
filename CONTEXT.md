@@ -14,8 +14,11 @@ _Avoid in screens_: link, WAN, NIC, interface.
 **Flow**
 One ongoing conversation with a server, such as one download or one page load. A flow stays on one connection for its whole life. This is why one big download in a browser does not get faster, while many downloads at once do.
 
+**Use (on/off)**
+Whether a connection takes part at all. Off keeps it listed but gives it no new flows and stops probing it. Separate from **share**: with "Balance by measured speed" on, shares have no effect, but Use always does.
+
 **Share (weight)**
-How large a part of new flows a connection gets. Share 2 gets about twice as many as share 1. Off (0) keeps a connection out. In code: weight.
+How large a part of new flows a connection gets. Share 2 gets about twice as many as share 1. Off (0) also keeps a connection out, for files written before Use existed. In code: weight.
 
 **Balance by measured speed (auto weights)**
 Weighting connections by what they actually carry instead of the shares you set.
@@ -60,6 +63,9 @@ A TCP connect to `1.1.1.1:443` or `8.8.8.8:443` (IPv6 equivalents too) made thro
 **Paused connection**
 A connection that is up but failing probes, held out until it works again. It rejoins by itself. Not a fault of Smart Routing.
 _Avoid_: dead, failed.
+
+**Kernel settings (route mode)**
+Two settings route mode sets while it runs: per-flow multipath hashing, so every connection to one server can use a different link, and loose reverse-path filtering (`rp_filter`), so replies to pinned sockets are not dropped. `sr cleanup` puts the previous values back.
 
 **Health**
 The Health page and `sr doctor`: checks (connections, gateways, permissions, background service, settings file) each with a status and a fix.

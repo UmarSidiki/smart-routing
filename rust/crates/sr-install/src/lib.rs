@@ -115,9 +115,9 @@ mod tests {
         let layout = install(&root, &from).unwrap();
         assert!(layout.bin_dir.join("sr").exists());
         assert!(!layout.bin_dir.join("smart-routing-gui").exists());
-        assert!(fs::read_to_string(&layout.unit)
-            .unwrap()
-            .contains("ExecStart=/usr/local/bin/sr daemon"));
+        let unit = fs::read_to_string(&layout.unit).unwrap();
+        assert!(unit.contains("ExecStart=/usr/local/bin/sr daemon"));
+        assert!(unit.contains("ExecStopPost=/usr/local/bin/sr cleanup"));
         fs::write(&layout.config, "ipv6 = \"off\"\n").unwrap();
         install(&root, &from).unwrap();
         assert_eq!(

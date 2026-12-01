@@ -11,7 +11,7 @@ Today the only supported install is building from source (see [Installation](ins
 | `/usr/share/applications/smart-routing.desktop` | same, with `Exec=smart-routing-gui` |
 | `/etc/smart-routing/config.toml` | optional, marked as a config file so upgrades keep edits |
 
-Runtime dependency: `iproute2` (Linux). Build dependencies: Rust 1.82+ and a C toolchain (the TLS library `ring` compiles C). Packages should not call `sr install`; they place the files themselves and let the distro enable the unit.
+Runtime dependency: `iproute2` (Linux). Build dependencies: Rust 1.83+ and a C toolchain (the TLS library `ring` compiles C). Packages should not call `sr install`; they place the files themselves and let the distro enable the unit.
 
 ## Status by target
 

@@ -19,7 +19,7 @@ Cargo workspace. The scheduling logic is pure and tested without a network; the 
 ## Build and run
 
 ```sh
-cargo build --release          # needs Rust 1.82+; install with https://rustup.rs
+cargo build --release          # needs Rust 1.83+; install with https://rustup.rs
 sudo target/release/sr install # copies sr + GUI to /usr/local/bin, enables the service
 ```
 

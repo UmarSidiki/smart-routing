@@ -67,6 +67,11 @@ pub fn run_once(engine: &mut Engine, apply_now: bool) -> Result<Round, String> {
         if Path::new(DISABLED_FLAG).exists() {
             return Ok(round);
         }
+        let links: Vec<String> = round.plan.uplinks.iter().map(|u| u.name.clone()).collect();
+        if let Err(e) = sr_linux::sysctl::apply(Path::new("/"), &links) {
+            engine.invalidate();
+            return Err(format!("kernel settings: {e}"));
+        }
         if let Err(e) = pinned.platform().apply(&round.plan) {
             engine.invalidate();
             return Err(e);

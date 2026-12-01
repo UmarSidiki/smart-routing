@@ -34,7 +34,7 @@ impl Dialer for Fake {
         }
         if self.broken.iter().any(|b| b == link) {
             return Err(io::Error::new(
-                io::ErrorKind::ConnectionRefused,
+                io::ErrorKind::NetworkUnreachable,
                 "link down",
             ));
         }
@@ -72,6 +72,7 @@ fn nics(v6: bool) -> Vec<NicSpec> {
             ip6: v6.then(|| "2001:db8::2".parse().unwrap()),
             weight: 1.0,
             phone: false,
+            usable: true,
         })
         .collect()
 }
@@ -188,7 +189,31 @@ fn every_link_failing_returns_a_socks_error() {
     let echo = echo_server();
     let (proxy, _, _) = start(&["linkA", "linkB"]);
     let (_, code) = connect_via(proxy, echo);
+    assert_eq!(code, socks5::REP_UNREACHABLE);
+}
+
+#[test]
+fn a_refused_destination_is_answered_at_once_and_blames_no_link() {
+    let closed = {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap()
+    };
+    let (proxy, fake, sched) = start(&[]);
+    let (_, code) = connect_via(proxy, closed);
     assert_eq!(code, socks5::REP_REFUSED);
+    assert_eq!(
+        fake.dials.load(Ordering::Relaxed),
+        1,
+        "no retry on the other link"
+    );
+    let failed: u64 = sched
+        .lock()
+        .unwrap()
+        .snapshot()
+        .iter()
+        .map(|s| s.failed)
+        .sum();
+    assert_eq!(failed, 0);
 }
 
 #[test]
@@ -253,12 +278,42 @@ fn http_connect_failure_is_a_502() {
     assert!(http_connect(proxy, &echo.to_string()).1.contains("502"));
 }
 
+/// A tiny web server that answers every request with the request head it received.
+fn head_echo_server() -> SocketAddr {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            let head = http::read_head(&mut s).unwrap_or_default();
+            let _ = s.write_all(http::response("200 OK", "text/plain", &head).as_bytes());
+        }
+    });
+    addr
+}
+
 #[test]
-fn plain_http_is_refused_clearly() {
+fn plain_http_is_forwarded_to_the_origin() {
+    let origin = head_echo_server();
+    let (proxy, fake, _) = start(&[]);
+    let mut c = TcpStream::connect(proxy).unwrap();
+    let req = format!(
+        "GET http://{origin}/hello?x=1 HTTP/1.1\r\nHost: {origin}\r\nProxy-Connection: keep-alive\r\n\r\n"
+    );
+    c.write_all(req.as_bytes()).unwrap();
+    let mut out = String::new();
+    c.read_to_string(&mut out).unwrap();
+    assert!(out.starts_with("HTTP/1.1 200 OK"), "{out}");
+    assert!(out.contains("GET /hello?x=1 HTTP/1.1\r\n"), "{out}");
+    assert!(out.contains("Connection: close\r\n"), "{out}");
+    assert!(!out.contains("Proxy-Connection"), "{out}");
+    assert_eq!(fake.used.lock().unwrap().values().sum::<usize>(), 1);
+}
+
+#[test]
+fn other_requests_get_a_clear_501() {
     let (proxy, _, _) = start(&[]);
     let mut c = TcpStream::connect(proxy).unwrap();
-    c.write_all(b"GET http://example.com/ HTTP/1.1\r\n\r\n")
-        .unwrap();
+    c.write_all(b"GET /index.html HTTP/1.1\r\n\r\n").unwrap();
     let mut out = String::new();
     c.read_to_string(&mut out).unwrap();
     assert!(out.starts_with("HTTP/1.1 501"), "{out}");
@@ -334,5 +389,6 @@ fn serve_until_relays_and_then_stops() {
     c.read_to_string(&mut out).unwrap();
     assert!(out.contains("\"links\""), "{out}");
     stop.store(true, Ordering::Relaxed);
+    wake(addr);
     server.join().unwrap();
 }

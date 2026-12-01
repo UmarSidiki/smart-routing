@@ -3,19 +3,26 @@
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
 
 use sr_core::clock::Clock;
 use sr_core::family::Family;
-use sr_core::scheduler::{LinkState, NicSpec, Scheduler, Settings};
+use sr_core::scheduler::{LinkState, NicSpec, Scheduler, Settings, V6Mode};
 use sr_linux::model::{Interface, RoutePlan};
 use sr_linux::{plan, route_cmd};
 use sr_platform::Pinned;
+use sr_proxy::dial::{set_upstreams, UpstreamTable};
 
 pub struct Engine {
     pub scheduler: Arc<Mutex<Scheduler>>,
     pub pinned: Arc<Pinned>,
+    /// Phone and other upstream proxies by name, refreshed from the config every round. The
+    /// local proxy's dialer reads it, so changes apply without a restart.
+    pub upstreams: UpstreamTable,
     /// Upstream proxies (phones) that take part as extra links.
     proxies: Vec<NicSpec>,
+    /// The IPv6 setting from the config, used when building the route plan.
+    pub v6: V6Mode,
     last_commands: Option<Vec<Vec<String>>>,
 }
 
@@ -26,14 +33,16 @@ pub struct Round {
     pub changed: bool,
 }
 
-fn nic_spec(index: u32, i: &Interface, weight: u32, phone: bool) -> NicSpec {
+/// Share 0 means the person switched the connection off: it stays listed but carries nothing.
+fn nic_spec(index: u32, i: &Interface, share: u32, phone: bool) -> NicSpec {
     NicSpec {
         name: i.name.clone(),
         index,
         ip4: i.ipv4.first().and_then(|a| a.parse().ok()),
         ip6: i.ipv6.first().and_then(|a| a.parse().ok()),
-        weight: weight.max(1) as f64,
+        weight: share.max(1) as f64,
         phone,
+        usable: share > 0,
     }
 }
 
@@ -46,7 +55,9 @@ impl Engine {
         Self {
             scheduler: Arc::new(Mutex::new(Scheduler::new(clock, seed, Settings::default()))),
             pinned: Arc::new(Pinned::new(sr_platform::host())),
+            upstreams: UpstreamTable::default(),
             proxies: Vec::new(),
+            v6: V6Mode::Auto,
             last_commands: None,
         }
     }
@@ -57,7 +68,7 @@ impl Engine {
         interfaces: &[Interface],
         weights: &HashMap<String, u32>,
         health_on: bool,
-        probe: &dyn Fn(&str, Family) -> bool,
+        probe: &(dyn Fn(&str, Family) -> bool + Sync),
     ) -> Round {
         let nics: Vec<NicSpec> = interfaces
             .iter()
@@ -68,13 +79,17 @@ impl Engine {
                     n as u32,
                     i,
                     weights.get(&i.name).copied().unwrap_or(1),
-                    sr_linux::discovery::looks_like_phone(&i.name),
+                    i.phone || sr_linux::discovery::looks_like_phone(&i.name),
                 )
             })
-            .chain(self.proxies.iter().enumerate().map(|(n, p)| NicSpec {
-                index: 1000 + n as u32,
-                weight: weights.get(&p.name).copied().unwrap_or(1).max(1) as f64,
-                ..p.clone()
+            .chain(self.proxies.iter().enumerate().map(|(n, p)| {
+                let share = weights.get(&p.name).copied().unwrap_or(1);
+                NicSpec {
+                    index: 1000 + n as u32,
+                    weight: share.max(1) as f64,
+                    usable: share > 0,
+                    ..p.clone()
+                }
             }))
             .collect();
         let due = {
@@ -82,12 +97,27 @@ impl Engine {
             sched.update(&nics);
             sched.probes_due()
         };
-        // Probes block for seconds, so the lock is not held while they run.
-        for (id, family) in due {
-            let name = lock(&self.scheduler).slot_name(id);
-            if let Some(name) = name {
-                let ok = probe(&name, family);
-                lock(&self.scheduler).report_probe(id, family, ok);
+        // Probes block for seconds, so they run side by side and the lock is not held.
+        let jobs: Vec<(sr_core::scheduler::SlotId, Family, String)> = {
+            let sched = lock(&self.scheduler);
+            due.into_iter()
+                .filter_map(|(id, family)| Some((id, family, sched.slot_name(id)?)))
+                .collect()
+        };
+        let results: Vec<(sr_core::scheduler::SlotId, Family, bool)> = thread::scope(|scope| {
+            let handles: Vec<_> = jobs
+                .iter()
+                .map(|(id, family, name)| {
+                    let (id, family) = (*id, *family);
+                    scope.spawn(move || (id, family, probe(name, family)))
+                })
+                .collect();
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
+        {
+            let mut sched = lock(&self.scheduler);
+            for (id, family, ok) in results {
+                sched.report_probe(id, family, ok);
             }
         }
         let paused: HashSet<String> = lock(&self.scheduler)
@@ -96,7 +126,7 @@ impl Engine {
             .filter(|s| s.present && s.state[Family::V4.idx()] == LinkState::Down)
             .map(|s| s.name)
             .collect();
-        let plan = plan::build(interfaces, weights, &paused, health_on);
+        let plan = plan::build(interfaces, weights, &paused, health_on, self.v6);
         let commands = route_cmd::commands(&plan);
         let changed = self.last_commands.as_ref() != Some(&commands);
         self.last_commands = Some(commands.clone());
@@ -109,6 +139,7 @@ impl Engine {
 
     /// Push the config's settings and speed caps into the shared scheduler.
     pub fn configure(&mut self, config: &sr_config::Config) {
+        set_upstreams(&self.upstreams, config.proxies.iter().map(Into::into));
         self.proxies = config
             .proxies
             .iter()
@@ -119,10 +150,13 @@ impl Engine {
                 ip6: None,
                 weight: 1.0,
                 phone: true,
+                usable: true,
             })
             .collect();
+        let settings = config.settings();
+        self.v6 = settings.v6;
         let mut sched = lock(&self.scheduler);
-        sched.settings = config.settings();
+        sched.settings = settings;
         sched.limits.set_all(&config.caps());
     }
 
@@ -197,6 +231,26 @@ mod tests {
     }
 
     #[test]
+    fn a_link_with_share_zero_is_listed_but_never_used_by_the_proxy() {
+        let (mut e, _) = engine();
+        let ls = [link("eno1", "1.1.1.1"), link("wlan0", "2.2.2.2")];
+        let w = HashMap::from([("wlan0".to_owned(), 0)]);
+        let r = e.step(&ls, &w, true, &|_, _| true);
+        assert_eq!(r.plan.switched_off, ["wlan0"]);
+        let mut s = e.scheduler.lock().unwrap();
+        let wlan = s
+            .snapshot()
+            .into_iter()
+            .find(|x| x.name == "wlan0")
+            .unwrap();
+        assert!(wlan.present && !wlan.usable);
+        for _ in 0..8 {
+            let lease = s.acquire(Family::V4, &[], None).unwrap();
+            assert_eq!(s.slot_name(lease.slot).as_deref(), Some("eno1"));
+        }
+    }
+
+    #[test]
     fn second_identical_round_reports_no_change() {
         let (mut e, _) = engine();
         let ls = [link("eno1", "1.1.1.1"), link("wlan0", "2.2.2.2")];
@@ -210,8 +264,9 @@ mod tests {
     fn a_recovered_link_rejoins_after_the_down_probe_interval() {
         let (mut e, clock) = engine();
         let ls = [link("eno1", "1.1.1.1"), link("wlan0", "2.2.2.2")];
-        let up = std::cell::Cell::new(false);
-        let probe = |n: &str, _: Family| n != "wlan0" || up.get();
+        let up = std::sync::atomic::AtomicBool::new(false);
+        let probe =
+            |n: &str, _: Family| n != "wlan0" || up.load(std::sync::atomic::Ordering::Relaxed);
         assert_eq!(
             e.step(&ls, &HashMap::new(), true, &probe)
                 .plan
@@ -219,7 +274,7 @@ mod tests {
                 .len(),
             1
         );
-        up.set(true);
+        up.store(true, std::sync::atomic::Ordering::Relaxed);
         clock.advance(5.0);
         assert_eq!(
             e.step(&ls, &HashMap::new(), true, &probe)

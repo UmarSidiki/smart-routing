@@ -30,7 +30,7 @@ pub fn measure(
         now.duration_since(started) < window
     };
     fetcher
-        .get_range(link, url, 0, READ_LIMIT, &mut sink)
+        .get_range(link, url, 0, READ_LIMIT, None, &mut sink)
         .map_err(|e| e.to_string())?;
     let secs = first
         .get()
@@ -116,6 +116,7 @@ mod tests {
             _: &str,
             _: u64,
             _: u64,
+            _: Option<&Meta>,
             sink: Sink,
         ) -> Result<(), FetchError> {
             let gap = self.0[link].ok_or_else(|| FetchError::msg("link down"))?;

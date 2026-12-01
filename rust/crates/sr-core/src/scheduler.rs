@@ -53,6 +53,9 @@ pub struct NicSpec {
     pub ip6: Option<IpAddr>,
     pub weight: f64,
     pub phone: bool,
+    /// False when the person switched the connection off (or, later, its allowance ran out):
+    /// it stays visible but gets no new flows and is not probed.
+    pub usable: bool,
 }
 
 /// Reads a link's cumulative (rx, tx) byte counters, or `None` if it cannot be read.
@@ -148,6 +151,7 @@ struct Slot {
     ip: PerFamily<Option<IpAddr>>,
     phone: bool,
     present: bool,
+    usable: bool,
     fam: [FamilyState; 2],
     total: u64,
     failed: u64,
@@ -162,7 +166,7 @@ struct Slot {
 
 impl Slot {
     fn usable_for(&self, f: Family) -> bool {
-        self.present && self.ip[f].is_some()
+        self.present && self.usable && self.ip[f].is_some()
     }
 
     fn live(&self, f: Family) -> bool {
@@ -186,6 +190,8 @@ pub struct SlotStats {
     pub weight: [f64; 2],
     pub peak: [f64; 2],
     pub present: bool,
+    /// Taking part in sharing (switched on and within its allowance).
+    pub usable: bool,
     pub active: u32,
     pub total: u64,
     pub failed: u64,
@@ -280,6 +286,7 @@ impl Scheduler {
             let ip = PerFamily([n.ip4, n.ip6]);
             if let Some(s) = self.slots.iter_mut().find(|s| s.name == n.name) {
                 s.present = true;
+                s.usable = n.usable;
                 s.phone = n.phone;
                 s.index = n.index;
                 for f in Family::ALL {
@@ -310,6 +317,7 @@ impl Scheduler {
                 ip,
                 phone: n.phone,
                 present: true,
+                usable: n.usable,
                 fam: [FamilyState::new(n.weight), FamilyState::new(n.weight)],
                 total: 0,
                 failed: 0,
@@ -496,7 +504,7 @@ impl Scheduler {
         let now = self.clock.now();
         let mut due = Vec::new();
         for s in &mut self.slots {
-            if !s.present {
+            if !s.present || !s.usable {
                 continue;
             }
             let link_in = s.link_rate_in;
@@ -584,12 +592,14 @@ impl Scheduler {
     // ---- IPv6 policy ----
 
     fn v6_usable(&self) -> bool {
-        self.slots.iter().any(|s| s.present && s.live(Family::V6))
+        self.slots
+            .iter()
+            .any(|s| s.present && s.usable && s.live(Family::V6))
     }
 
     fn v6_covers_all(&self) -> bool {
         let mut any6 = false;
-        for s in self.slots.iter().filter(|s| s.present) {
+        for s in self.slots.iter().filter(|s| s.present && s.usable) {
             if s.live(Family::V6) {
                 any6 = true;
             } else if s.live(Family::V4) {
@@ -770,6 +780,7 @@ impl Scheduler {
                 weight: [s.fam[0].weight, s.fam[1].weight],
                 peak: [s.fam[0].peak, s.fam[1].peak],
                 present: s.present,
+                usable: s.usable,
                 active: s.fam.iter().map(|f| f.flows.len() as u32).sum(),
                 total: s.total,
                 failed: s.failed,
