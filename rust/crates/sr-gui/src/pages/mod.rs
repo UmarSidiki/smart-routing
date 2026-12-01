@@ -1,5 +1,4 @@
 pub mod activity;
-pub mod download;
 pub mod health;
 pub mod home;
 pub mod proxy;

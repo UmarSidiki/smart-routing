@@ -71,6 +71,6 @@ cd .. && ./scripts/test.sh     # fmt, clippy -D warnings, tests
 
 ## The window
 
-`smart-routing-gui` has seven pages: **Home** (status in plain words, live graphs, a card per connection with share Off/1×–5× and speed cap, a welcome card on first run), **Proxy** (start or stop the local proxy, copy the settings, add phone proxies), **Download** (one file over all links), **Speed test** (each link, then all together, then set shares from the result), **Health** (checks with fixes, copy or save a masked support report), **Activity** (what changed, plus the service log on Linux) and **Settings** (switches, IPv6, appearance Auto/Light/Dark, proxy address). It edits the same `config.toml` the service reads.
+`smart-routing-gui` has six pages: **Home** (status in plain words, live graphs, a card per connection with share Off/1×–5× and speed cap, a welcome card on first run), **Proxy** (starts with the app; copy the settings, add a phone proxy by hand or press Scan to find it), **Speed test** (each link, then all together, then set shares from the result), **Health** (checks with one-click fixes for a missing `ip`, an uninstalled or stopped service, and a Fix everything button; copy or save a masked support report), **Activity** (what changed, plus the service log on Linux) and **Settings** (switches, IPv6, appearance Auto/Light/Dark, proxy address). It edits the same `config.toml` the service reads.
 
-`smart-routing-gui --page health` opens a page directly (names: home, proxy, download, speed-test, health, activity, settings). `./scripts/dev-run.sh` opens it from the source tree.
+`smart-routing-gui --page health` opens a page directly (names: home, proxy, speed-test, health, activity, settings). `./scripts/dev-run.sh` opens it from the source tree.

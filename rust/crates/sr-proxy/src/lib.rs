@@ -2,6 +2,7 @@
 //! the link the scheduler picks, so parallel connections use all links at once.
 
 pub mod dial;
+pub mod discover;
 pub mod http;
 pub mod server;
 pub mod socks5;

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased (next)
+
+- Proxy: starts with the app; Scan finds a phone proxy on each connection's gateway (SOCKS5 or HTTP) and adds it on one click.
+- Health: one-click fixes (install iproute2 for the detected distro, install or start the service) through polkit, plus Fix everything; Linux checks only on Linux, and non-systemd distros are told how to run the daemon.
+- Removed the Download page; `sr download` stays.
+
 ## Unreleased
 
 - Docs: every markdown file and GitHub template rewritten for the Rust app, with new screenshots. The Python-era docs and design notes stay on the `legacy` branch. `sr --version` added.

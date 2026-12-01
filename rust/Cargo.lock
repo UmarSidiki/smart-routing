@@ -3491,6 +3491,7 @@ dependencies = [
  "sr-config",
  "sr-install",
  "sr-linux",
+ "sr-platform",
 ]
 
 [[package]]
@@ -3551,6 +3552,7 @@ dependencies = [
  "serde_json",
  "sr-config",
  "sr-core",
+ "sr-linux",
  "sr-platform",
 ]
 

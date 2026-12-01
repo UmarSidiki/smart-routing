@@ -25,6 +25,19 @@ impl PackageManager {
     }
 }
 
+impl PackageManager {
+    /// The same install as an argument list, for running as root without a shell.
+    pub fn install_iproute_argv(self) -> Vec<&'static str> {
+        match self {
+            Self::Apt => vec!["apt-get", "install", "-y", "iproute2"],
+            Self::Dnf => vec!["dnf", "install", "-y", "iproute"],
+            Self::Zypper => vec!["zypper", "--non-interactive", "install", "iproute2"],
+            Self::Apk => vec!["apk", "add", "iproute2"],
+            Self::Pacman => vec!["pacman", "-S", "--noconfirm", "iproute2"],
+        }
+    }
+}
+
 fn from_id(id: &str) -> Option<PackageManager> {
     Some(match id {
         "debian" | "ubuntu" | "linuxmint" | "pop" | "raspbian" | "kali" | "elementary" => {

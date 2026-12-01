@@ -44,7 +44,7 @@ Probes the file (size, range support), splits it into blocks, and gives every li
 
 ## The window (`sr-gui`)
 
-egui/eframe. A `Backend` runs the engine on a worker thread and publishes snapshots; the UI never blocks on it. A `Model` keeps the latest snapshot, per-link history, the config store, the activity feed and background jobs (speed test, health check). Pages (Home, Proxy, Download, Speed test, Health, Activity, Settings) are plain functions over the model. `theme.rs` holds the paper and carbon palettes and the embedded Inter and Phosphor fonts.
+egui/eframe. A `Backend` runs the engine on a worker thread and publishes snapshots; the UI never blocks on it. A `Model` keeps the latest snapshot, per-link history, the config store, the activity feed and background jobs (speed test, health check). Pages (Home, Proxy, Speed test, Health, Activity, Settings) are plain functions over the model. `theme.rs` holds the paper and carbon palettes and the embedded Inter and Phosphor fonts.
 
 ## Config (`sr-config`)
 

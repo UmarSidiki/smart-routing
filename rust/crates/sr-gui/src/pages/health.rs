@@ -43,6 +43,8 @@ pub fn show(ui: &mut Ui, m: &mut Model, st: &mut State) {
     let Job::Done(health) = job else {
         return;
     };
+    let fixes: Vec<sr_diag::Fix> = health.checks.iter().filter_map(|c| c.action).collect();
+    fix_bar(ui, m, &fixes);
     card(ui, |ui| {
         for c in &health.checks {
             let (icon, color) = match c.level {
@@ -62,6 +64,13 @@ pub fn show(ui: &mut Ui, m: &mut Model, st: &mut State) {
                         ui.label(RichText::new(format!("Fix: {}", c.fix)).color(color));
                     }
                 });
+                if let Some(action) = c.action {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add(primary_button(action.label())).clicked() {
+                            jobs::start_fixes(m.ctx.clone(), vec![action], &m.fix, &m.health);
+                        }
+                    });
+                }
             });
             ui.add_space(4.0);
         }
@@ -94,6 +103,30 @@ pub fn show(ui: &mut Ui, m: &mut Model, st: &mut State) {
             None => ui.label(""),
         };
     });
+}
+
+fn fix_bar(ui: &mut Ui, m: &Model, fixes: &[sr_diag::Fix]) {
+    match jobs::get(&m.fix) {
+        Job::Running(_) => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                muted(ui, "Fixing. Approve the password prompt if one appears.");
+            });
+        }
+        Job::Done(t) => {
+            ui.colored_label(theme::good(), t);
+        }
+        Job::Failed(t) => {
+            ui.colored_label(theme::bad(), t);
+        }
+        Job::Idle => {}
+    }
+    if fixes.len() > 1
+        && !jobs::is_running(&m.fix)
+        && ui.add(primary_button("Fix everything")).clicked()
+    {
+        jobs::start_fixes(m.ctx.clone(), fixes.to_vec(), &m.fix, &m.health);
+    }
 }
 
 fn save(report: &str) -> Result<String, String> {

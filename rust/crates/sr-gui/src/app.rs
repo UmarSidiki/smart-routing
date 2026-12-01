@@ -4,7 +4,7 @@ use eframe::egui::{self, RichText};
 
 use crate::icons;
 use crate::model::Model;
-use crate::pages::{activity, download, health, home, proxy, settings, speed};
+use crate::pages::{activity, health, home, proxy, settings, speed};
 use crate::theme;
 use crate::widgets::dot;
 use sr_config::Appearance;
@@ -13,17 +13,15 @@ use sr_config::Appearance;
 enum Page {
     Home,
     Proxy,
-    Download,
     Speed,
     Health,
     Activity,
     Settings,
 }
 
-const NAV: [(Page, &str, &str); 7] = [
+const NAV: [(Page, &str, &str); 6] = [
     (Page::Home, icons::HOUSE, "Home"),
     (Page::Proxy, icons::GLOBE_HEMISPHERE_WEST, "Proxy"),
-    (Page::Download, icons::DOWNLOAD_SIMPLE, "Download"),
     (Page::Speed, icons::GAUGE, "Speed test"),
     (Page::Health, icons::HEARTBEAT, "Health"),
     (Page::Activity, icons::LIST_BULLETS, "Activity"),
@@ -34,7 +32,6 @@ pub struct App {
     model: Option<Model>,
     page: Page,
     proxy: proxy::State,
-    download: download::State,
     health: health::State,
     themed: bool,
 }
@@ -45,7 +42,6 @@ impl App {
             model: None,
             page: start_page(),
             proxy: proxy::State::default(),
-            download: download::State::default(),
             health: health::State::default(),
             themed: false,
         }
@@ -137,7 +133,6 @@ impl eframe::App for App {
                     .show(ui, |ui| match self.page {
                         Page::Home => home::show(ui, model),
                         Page::Proxy => proxy::show(ui, model, &mut self.proxy),
-                        Page::Download => download::show(ui, model, &mut self.download),
                         Page::Speed => speed::show(ui, model),
                         Page::Health => health::show(ui, model, &mut self.health),
                         Page::Activity => activity::show(ui, model),

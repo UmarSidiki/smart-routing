@@ -42,19 +42,29 @@ pub struct Model {
     pub feed: Feed,
     pub speed: Shared<Report>,
     pub health: Shared<Health>,
+    pub fix: Shared<String>,
+    pub phones: Shared<Vec<sr_proxy::discover::Found>>,
     pub ctx: egui::Context,
     history: HashMap<String, Series>,
 }
 
 impl Model {
     pub fn new(ctx: egui::Context) -> Self {
+        let mut backend = Backend::start(ctx.clone());
+        let store = Store::load();
+        if store.config.proxy_autostart {
+            // A busy port only leaves the proxy stopped; the Proxy page shows the reason.
+            let _ = backend.start_proxy(&store.config.proxy_listen);
+        }
         Self {
-            backend: Backend::start(ctx.clone()),
-            store: Store::load(),
+            backend,
+            store,
             snapshot: None,
             feed: Feed::default(),
             speed: Shared::default(),
             health: Shared::default(),
+            fix: Shared::default(),
+            phones: Shared::default(),
             ctx,
             history: HashMap::new(),
         }

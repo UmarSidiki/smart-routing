@@ -16,6 +16,8 @@ fn healthy() -> Facts {
     Facts {
         interfaces: vec![nic("wlan0", true), nic("eth0", true)],
         is_root: true,
+        ip_found: true,
+        has_systemd: true,
         service_installed: true,
         service_active: Some(true),
         config_found: true,

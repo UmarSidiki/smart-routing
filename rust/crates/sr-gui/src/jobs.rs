@@ -8,6 +8,7 @@ use eframe::egui;
 use sr_diag::{Check, Facts};
 use sr_dl::fetch::HttpFetcher;
 use sr_dl::speedtest::{self, Report};
+use sr_proxy::discover::{self, Found};
 
 #[derive(Clone, Debug, Default)]
 pub enum Job<T> {
@@ -83,6 +84,60 @@ pub fn start_health(ctx: egui::Context, job: &Shared<Health>) {
         let checks = sr_diag::run_checks(&facts);
         let log = sr_diag::collect::log_tail(80);
         *lock(&job) = Job::Done(Health { facts, checks, log });
+        ctx.request_repaint();
+    });
+}
+
+/// Apply fixes one after another, then check health again. The result is a one-line summary.
+pub fn start_fixes(
+    ctx: egui::Context,
+    fixes: Vec<sr_diag::Fix>,
+    result: &Shared<String>,
+    health: &Shared<Health>,
+) {
+    if is_running(result) || fixes.is_empty() {
+        return;
+    }
+    *lock(result) = Job::Running("fixing".into());
+    let (result, health) = (Arc::clone(result), Arc::clone(health));
+    thread::spawn(move || {
+        let mut notes = Vec::new();
+        let mut failed = false;
+        for fix in fixes {
+            match sr_diag::fix::apply(fix) {
+                Ok(t) => notes.push(t),
+                Err(e) => {
+                    failed = true;
+                    notes.push(format!("{}: {e}", fix.label()));
+                    break;
+                }
+            }
+        }
+        let summary = notes.join(" ");
+        *lock(&result) = if failed {
+            Job::Failed(summary)
+        } else {
+            Job::Done(summary)
+        };
+        // Give the service a moment to come up before measuring again.
+        thread::sleep(Duration::from_secs(2));
+        *lock(&health) = Job::Idle;
+        start_health(ctx, &health);
+    });
+}
+
+/// Look for a phone proxy on every connected link.
+pub fn start_scan(ctx: egui::Context, job: &Shared<Vec<Found>>) {
+    if is_running(job) {
+        return;
+    }
+    *lock(job) = Job::Running("scanning".into());
+    let job = Arc::clone(job);
+    thread::spawn(move || {
+        let pinned = sr_platform::Pinned::new(sr_platform::host());
+        let links = pinned.platform().interfaces().unwrap_or_default();
+        let dial = |link: &str, addr, t| pinned.dial(link, addr, t);
+        *lock(&job) = Job::Done(discover::scan(&links, &dial));
         ctx.request_repaint();
     });
 }

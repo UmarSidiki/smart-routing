@@ -2,9 +2,11 @@ use eframe::egui::{self, RichText, Ui};
 use sr_config::{ProxyConfig, ProxyKind};
 
 use super::title;
+use crate::icons;
+use crate::jobs::{self, Job};
 use crate::model::Model;
 use crate::theme;
-use crate::widgets::{card, dot, muted, pill, primary_button};
+use crate::widgets::{card, dot, muted, pill, primary_button, setting_row};
 
 #[derive(Default)]
 pub struct State {
@@ -27,6 +29,7 @@ pub fn show(ui: &mut Ui, m: &mut Model, st: &mut State) {
     server_card(ui, m, st);
     usage_card(ui, m);
     phones_card(ui, m, st);
+    scan_card(ui, m);
 }
 
 fn server_card(ui: &mut Ui, m: &mut Model, st: &mut State) {
@@ -80,6 +83,70 @@ fn server_card(ui: &mut Ui, m: &mut Model, st: &mut State) {
         });
         if let Some(e) = &st.error {
             ui.colored_label(theme::bad(), e);
+        }
+        let mut auto = m.store.config.proxy_autostart;
+        if setting_row(
+            ui,
+            &mut auto,
+            "Start with the app",
+            "The proxy is ready as soon as Smart Routing opens.",
+        ) {
+            m.store.config.proxy_autostart = auto;
+            m.store.save();
+        }
+    });
+}
+
+fn scan_card(ui: &mut Ui, m: &mut Model) {
+    card(ui, |ui| {
+        ui.label(RichText::new("Find my phone").size(15.0).strong());
+        muted(
+            ui,
+            "Turn on USB or Wi-Fi tethering and a proxy app on the phone, then scan. Nothing is used until you add it.",
+        );
+        let job = jobs::get(&m.phones);
+        ui.horizontal(|ui| {
+            let busy = matches!(job, Job::Running(_));
+            if ui
+                .add_enabled(
+                    !busy,
+                    primary_button(&format!("{}  Scan my connections", icons::MAGNIFYING_GLASS)),
+                )
+                .clicked()
+            {
+                jobs::start_scan(m.ctx.clone(), &m.phones);
+            }
+            if busy {
+                ui.spinner();
+            }
+        });
+        let Job::Done(found) = job else {
+            return;
+        };
+        if found.is_empty() {
+            muted(ui, "No proxy answered. Check the proxy app is running and the phone is connected, then scan again.");
+        }
+        for f in found {
+            let known = m.store.config.proxies.iter().any(|p| p.addr == f.addr);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&f.link).strong());
+                muted(ui, format!("{:?} · {}", f.kind, f.addr));
+                if known {
+                    muted(ui, "added");
+                } else if ui.add(primary_button("Add")).clicked() {
+                    m.store.config.proxies.push(ProxyConfig {
+                        name: f.link.clone(),
+                        kind: f.kind,
+                        addr: f.addr,
+                        user: None,
+                        pass: None,
+                    });
+                    m.store.save();
+                }
+            });
+        }
+        if m.backend.proxy_listen().is_some() && !m.store.config.proxies.is_empty() {
+            muted(ui, "Stop and start the proxy to use added phones.");
         }
     });
 }

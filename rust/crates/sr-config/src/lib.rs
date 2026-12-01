@@ -78,6 +78,8 @@ pub struct Config {
     pub phone_cooling: bool,
     pub cool_mbit: f64,
     pub proxy_listen: String,
+    /// Start the local proxy when the app opens.
+    pub proxy_autostart: bool,
     pub links: BTreeMap<String, LinkConfig>,
     pub proxies: Vec<ProxyConfig>,
     /// The first-run welcome has been dismissed.
@@ -97,6 +99,7 @@ impl Default for Config {
             phone_cooling: s.phone_cooling,
             cool_mbit: s.cool_mbit,
             proxy_listen: "127.0.0.1:1080".into(),
+            proxy_autostart: true,
             links: BTreeMap::new(),
             proxies: Vec::new(),
             setup_done: false,

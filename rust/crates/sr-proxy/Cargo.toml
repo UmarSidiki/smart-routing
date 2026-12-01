@@ -11,6 +11,7 @@ sr-core = { path = "../sr-core" }
 sr-platform = { path = "../sr-platform" }
 serde_json = "1"
 sr-config = { path = "../sr-config" }
+sr-linux = { path = "../sr-linux" }
 base64 = "0.22"
 
 [lints]

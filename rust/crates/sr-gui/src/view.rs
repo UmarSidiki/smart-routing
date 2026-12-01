@@ -114,16 +114,6 @@ pub fn fmt_bytes(bytes: u64) -> String {
     }
 }
 
-/// The file name a download URL points at, for a default "save as".
-pub fn file_name_from_url(url: &str) -> String {
-    url.split(['?', '#'])
-        .next()
-        .and_then(|u| u.rsplit('/').next())
-        .filter(|n| !n.is_empty() && !n.contains(':'))
-        .unwrap_or("download.bin")
-        .to_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,11 +173,5 @@ mod tests {
         assert_eq!(fmt_bytes(999), "999 B");
         assert_eq!(fmt_bytes(1_500_000), "1.5 MB");
         assert_eq!(fmt_bytes(3_200_000_000), "3.2 GB");
-    }
-
-    #[test]
-    fn file_names_come_from_the_url() {
-        assert_eq!(file_name_from_url("https://x.org/a/b.iso?token=1"), "b.iso");
-        assert_eq!(file_name_from_url("https://x.org/"), "download.bin");
     }
 }

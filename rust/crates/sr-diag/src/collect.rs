@@ -17,6 +17,8 @@ pub fn facts(interfaces: Vec<sr_linux::model::Interface>, is_root: bool) -> Fact
     Facts {
         interfaces,
         is_root,
+        ip_found: sr_install::distro::ip_installed(),
+        has_systemd: std::path::Path::new("/run/systemd/system").exists(),
         service_installed: layout.unit.exists(),
         service_active: service_active(),
         config_found: sr_config::default_path().exists(),

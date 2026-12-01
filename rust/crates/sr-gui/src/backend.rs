@@ -1,21 +1,18 @@
-//! Everything the window talks to: the engine thread, the local proxy and downloads.
+//! Everything the window talks to: the engine thread and the local proxy.
 //! The UI never blocks on any of it; it reads snapshots and shared state.
 
 use std::net::TcpListener;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use eframe::egui;
 use sr_core::clock::SystemClock;
 use sr_core::scheduler::{Scheduler, SlotStats};
 use sr_daemon::engine::Engine;
 use sr_daemon::service;
-use sr_dl::fetch::HttpFetcher;
-use sr_dl::run::{self, Options};
 use sr_linux::model::{Interface, RoutePlan};
 use sr_platform::Pinned;
 use sr_proxy::dial::PlatformDialer;
@@ -30,24 +27,6 @@ pub struct Snapshot {
     pub error: Option<String>,
 }
 
-#[derive(Clone, Debug, Default)]
-pub enum DownloadState {
-    #[default]
-    Idle,
-    Running {
-        done: u64,
-        total: u64,
-        started: Instant,
-    },
-    Done {
-        dest: PathBuf,
-        bytes: u64,
-        secs: f64,
-        per_link: Vec<(String, u64)>,
-    },
-    Failed(String),
-}
-
 struct ProxyRun {
     stop: Arc<AtomicBool>,
     listen: String,
@@ -58,7 +37,6 @@ pub struct Backend {
     scheduler: Arc<Mutex<Scheduler>>,
     pinned: Arc<Pinned>,
     proxy: Option<ProxyRun>,
-    download: Arc<Mutex<DownloadState>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -97,7 +75,6 @@ impl Backend {
             scheduler,
             pinned,
             proxy: None,
-            download: Arc::default(),
         }
     }
 
@@ -138,61 +115,6 @@ impl Backend {
         if let Some(p) = self.proxy.take() {
             p.stop.store(true, Ordering::Relaxed);
         }
-    }
-
-    pub fn download_state(&self) -> DownloadState {
-        lock(&self.download).clone()
-    }
-
-    pub fn start_download(
-        &self,
-        ctx: egui::Context,
-        url: String,
-        dest: PathBuf,
-        links: Vec<String>,
-    ) {
-        let state = Arc::clone(&self.download);
-        *lock(&state) = DownloadState::Running {
-            done: 0,
-            total: 0,
-            started: Instant::now(),
-        };
-        thread::spawn(move || {
-            let result = HttpFetcher::new(&links.iter().cloned().map(Some).collect::<Vec<_>>())
-                .map_err(|e| e.to_string())
-                .and_then(|fetcher| {
-                    let progress = |done: u64, total: u64| {
-                        let mut s = lock(&state);
-                        if let DownloadState::Running { started, .. } = *s {
-                            *s = DownloadState::Running {
-                                done,
-                                total,
-                                started,
-                            };
-                        }
-                        ctx.request_repaint();
-                    };
-                    run::download(
-                        &fetcher,
-                        &url,
-                        &dest,
-                        &links,
-                        None,
-                        &Options::default(),
-                        &progress,
-                    )
-                });
-            *lock(&state) = match result {
-                Ok(s) => DownloadState::Done {
-                    dest,
-                    bytes: s.bytes,
-                    secs: s.secs,
-                    per_link: links.into_iter().zip(s.per_link).collect(),
-                },
-                Err(e) => DownloadState::Failed(e),
-            };
-            ctx.request_repaint();
-        });
     }
 }
 

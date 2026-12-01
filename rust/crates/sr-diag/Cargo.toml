@@ -10,6 +10,7 @@ rust-version.workspace = true
 sr-linux = { path = "../sr-linux" }
 sr-config = { path = "../sr-config" }
 sr-install = { path = "../sr-install" }
+sr-platform = { path = "../sr-platform" }
 
 [lints]
 workspace = true

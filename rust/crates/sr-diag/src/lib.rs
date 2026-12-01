@@ -1,7 +1,10 @@
 //! Health checks (pure, over `Facts`) and a support report with addresses removed.
 
 pub mod collect;
+pub mod fix;
 pub mod redact;
+
+pub use fix::Fix;
 
 use sr_linux::model::Interface;
 
@@ -10,6 +13,8 @@ use sr_linux::model::Interface;
 pub struct Facts {
     pub interfaces: Vec<Interface>,
     pub is_root: bool,
+    pub ip_found: bool,
+    pub has_systemd: bool,
     pub service_installed: bool,
     pub service_active: Option<bool>,
     pub config_found: bool,
@@ -31,6 +36,8 @@ pub struct Check {
     pub detail: String,
     /// What the person can do about it; empty when fine.
     pub fix: String,
+    /// A fix the app can apply itself; `None` when it needs the person.
+    pub action: Option<Fix>,
 }
 
 fn check(name: &'static str, level: Level, detail: &str, fix: &str) -> Check {
@@ -39,7 +46,13 @@ fn check(name: &'static str, level: Level, detail: &str, fix: &str) -> Check {
         level,
         detail: detail.into(),
         fix: fix.into(),
+        action: None,
     }
+}
+
+fn fixable(mut c: Check, action: Fix) -> Check {
+    c.action = Some(action);
+    c
 }
 
 pub fn run_checks(f: &Facts) -> Vec<Check> {
@@ -84,47 +97,9 @@ pub fn run_checks(f: &Facts) -> Vec<Check> {
     } else {
         check("Gateways", Level::Ok, "Every connection has a gateway.", "")
     });
-    out.push(if f.is_root {
-        check(
-            "Permissions",
-            Level::Ok,
-            "Running with route permissions.",
-            "",
-        )
-    } else {
-        check(
-            "Permissions",
-            Level::Warn,
-            "Not running as root: routes cannot be changed from here.",
-            "Install the background service: `sr install`.",
-        )
-    });
-    out.push(match (f.service_installed, f.service_active) {
-        (false, _) => check(
-            "Background service",
-            Level::Warn,
-            "Not installed.",
-            "Run `sudo sr install` once.",
-        ),
-        (true, Some(true)) => check(
-            "Background service",
-            Level::Ok,
-            "Installed and running.",
-            "",
-        ),
-        (true, Some(false)) => check(
-            "Background service",
-            Level::Fail,
-            "Installed but stopped.",
-            "Run `sudo systemctl restart smart-routing`.",
-        ),
-        (true, None) => check(
-            "Background service",
-            Level::Warn,
-            "Installed; its state could not be read.",
-            "",
-        ),
-    });
+    if f.os == "linux" {
+        out.extend(linux_checks(f));
+    }
     out.push(if f.config_found {
         check("Settings file", Level::Ok, "Found.", "")
     } else {
@@ -134,6 +109,86 @@ pub fn run_checks(f: &Facts) -> Vec<Check> {
             "None yet; defaults are used.",
             "Change a setting once to create it.",
         )
+    });
+    out
+}
+
+/// Checks that only apply where Linux routes carry the traffic.
+fn linux_checks(f: &Facts) -> Vec<Check> {
+    let mut out = Vec::new();
+    out.push(if f.ip_found {
+        check(
+            "Routing tool",
+            Level::Ok,
+            "`ip` (iproute2) is installed.",
+            "",
+        )
+    } else {
+        fixable(
+            check(
+                "Routing tool",
+                Level::Fail,
+                "`ip` (iproute2) is missing, so routes cannot be set.",
+                "Install iproute2 with your package manager.",
+            ),
+            Fix::InstallIproute,
+        )
+    });
+    if !f.has_systemd {
+        out.push(check(
+            "Init system",
+            Level::Warn,
+            "systemd was not found, so the background service cannot be installed here.",
+            "Start `sr daemon` from your init system (OpenRC, runit, s6) as root.",
+        ));
+        return out;
+    }
+    out.push(if f.is_root || f.service_active == Some(true) {
+        check(
+            "Permissions",
+            Level::Ok,
+            "Routes are handled with root rights.",
+            "",
+        )
+    } else {
+        check(
+            "Permissions",
+            Level::Warn,
+            "Not running as root and no background service: routes cannot be changed.",
+            "Install the background service.",
+        )
+    });
+    out.push(match (f.service_installed, f.service_active) {
+        (false, _) => fixable(
+            check(
+                "Background service",
+                Level::Warn,
+                "Not installed.",
+                "Run `sudo sr install` once.",
+            ),
+            Fix::InstallService,
+        ),
+        (true, Some(true)) => check(
+            "Background service",
+            Level::Ok,
+            "Installed and running.",
+            "",
+        ),
+        (true, Some(false)) => fixable(
+            check(
+                "Background service",
+                Level::Fail,
+                "Installed but stopped.",
+                "Run `sudo systemctl restart smart-routing`.",
+            ),
+            Fix::StartService,
+        ),
+        (true, None) => check(
+            "Background service",
+            Level::Warn,
+            "Installed; its state could not be read.",
+            "",
+        ),
     });
     out
 }
