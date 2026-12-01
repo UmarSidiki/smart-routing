@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-import os
 import shutil
 from pathlib import Path
 from datetime import datetime
+
+from .fsutil import atomic_write
 
 RESOURCE_DIR = Path(__file__).resolve().parent / "resources"
 
@@ -23,6 +24,21 @@ ASSETS = {
         "dst": Path("/etc/sysctl.d/99-multipath.conf"),
         "mode": 0o644,
     },
+    "daemon_unit": {
+        "src": RESOURCE_DIR / "smart-routing.service",
+        "dst": Path("/etc/systemd/system/smart-routing.service"),
+        "mode": 0o644,
+    },
+    "notify_path": {
+        "src": RESOURCE_DIR / "smart-routing-notify.path",
+        "dst": Path("/usr/lib/systemd/user/smart-routing-notify.path"),
+        "mode": 0o644,
+    },
+    "notify_service": {
+        "src": RESOURCE_DIR / "smart-routing-notify.service",
+        "dst": Path("/usr/lib/systemd/user/smart-routing-notify.service"),
+        "mode": 0o644,
+    },
     "tun2socks_service": {
         "src": RESOURCE_DIR / "tun2socks.service",
         "dst": Path("/etc/systemd/system/tun2socks.service"),
@@ -32,10 +48,14 @@ ASSETS = {
 
 
 def render_asset(src: Path) -> bytes:
-    """Read an asset and fill in the real user's home folder."""
-    from .config import user_home
+    """Read an asset and fill in the real user's name and home folder."""
+    from .config import user_home, user_name
 
-    return src.read_bytes().replace(b"@USER_HOME@", str(user_home()).encode())
+    return (
+        src.read_bytes()
+        .replace(b"@USER_HOME@", str(user_home()).encode())
+        .replace(b"@USER@", user_name().encode())
+    )
 
 
 def backup_file(path: Path) -> str | None:
@@ -47,26 +67,24 @@ def backup_file(path: Path) -> str | None:
     return str(backup)
 
 
-def install_asset(name: str, dry_run: bool = False) -> dict:
-    spec = ASSETS[name]
-    src: Path = spec["src"]
-    dst: Path = spec["dst"]
-    mode: int = spec["mode"]
-    content = render_asset(src)
-    if dst.exists():
-        existing = dst.read_bytes()
-        if existing == content and (dst.stat().st_mode & 0o777) == mode:
-            return {"name": name, "status": "unchanged", "path": str(dst)}
+def install_bytes(dst: Path, content: bytes, mode: int, name: str, dry_run: bool = False) -> dict:
+    """Put `content` at `dst`: unchanged if already right, otherwise back up and replace atomically.
+
+    The one place that installs a system file, so every file gets the same safety.
+    """
+    if dst.exists() and dst.read_bytes() == content and (dst.stat().st_mode & 0o777) == mode:
+        return {"name": name, "status": "unchanged", "path": str(dst)}
     if dry_run:
         return {"name": name, "status": "would-install", "path": str(dst)}
     dst.parent.mkdir(parents=True, exist_ok=True)
     backup = backup_file(dst)
-    tmp = dst.with_suffix(dst.suffix + ".tmp")
-    tmp.write_bytes(content)
-    os.chmod(tmp, mode)
-    tmp.replace(dst)
-    os.chmod(dst, mode)
+    atomic_write(dst, content, mode)
     return {"name": name, "status": "installed", "path": str(dst), "backup": backup}
+
+
+def install_asset(name: str, dry_run: bool = False) -> dict:
+    spec = ASSETS[name]
+    return install_bytes(spec["dst"], render_asset(spec["src"]), spec["mode"], name, dry_run)
 
 
 def patch_99_tun2socks(dry_run: bool = False) -> dict:
@@ -77,16 +95,11 @@ def patch_99_tun2socks(dry_run: bool = False) -> dict:
             return {"name": "dispatcher_99", "status": "would-install", "path": str(dst)}
         dst.parent.mkdir(parents=True, exist_ok=True)
         backup = None
-        content = resource.read_bytes()
-        tmp = dst.with_suffix(".tmp")
-        tmp.write_bytes(content)
-        os.chmod(tmp, 0o755)
-        tmp.replace(dst)
+        atomic_write(dst, render_asset(resource), 0o755)
         return {"name": "dispatcher_99", "status": "installed", "path": str(dst), "backup": backup}
 
     s = dst.read_text(errors="ignore")
     original = s
-    marker_start = "systemctl start tun2socks.service"
     marker_hook = "/usr/local/bin/smart-multipath.sh || true"
 
     # Patch start path
@@ -134,8 +147,5 @@ def patch_99_tun2socks(dry_run: bool = False) -> dict:
     if dry_run:
         return {"name": "dispatcher_99", "status": "would-patch", "path": str(dst)}
     backup = backup_file(dst)
-    tmp = dst.with_suffix(".tmp")
-    tmp.write_text(s)
-    os.chmod(tmp, 0o755)
-    tmp.replace(dst)
+    atomic_write(dst, s, 0o755)
     return {"name": "dispatcher_99", "status": "patched", "path": str(dst), "backup": backup}

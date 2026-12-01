@@ -77,8 +77,8 @@ def test_speed_text_is_plain():
         {"iface": "eno1", "ok": True, "mbps": 40.0, "latency_ms": 12.0, "verdict": "Working"},
         {"iface": "tun0", "ok": False, "error": "Timed out.", "verdict": "No internet"},
     ]
-    text = speedtest.describe_speed(res, {"ok": True, "mbps": 38.0}, {"eno1": "Ethernet", "tun0": "Phone tunnel"})
-    assert "Ethernet: 40.0 Mbps" in text and "Phone tunnel: No internet" in text
+    text = speedtest.describe_speed(res, {"ok": True, "mbps": 38.0}, {"eno1": "Ethernet", "tun0": "Proxy tunnel"})
+    assert "Ethernet: 40.0 Mbps" in text and "Proxy tunnel: No internet" in text
     assert "All together: 38.0 Mbps" in text
 
 
@@ -94,7 +94,7 @@ def _ifaces():
 
 def _plan(monkeypatch, cfg, weights=None, detected=None):
     monkeypatch.setattr(discovery, "get_interfaces", _ifaces)
-    monkeypatch.setattr(discovery, "find_proxy_underlying", lambda ip, tun: "wlan0")
+    monkeypatch.setattr(discovery, "find_proxy_underlying", lambda ip, tun, **kw: "wlan0")
     monkeypatch.setattr(discovery, "load_weights", lambda p: weights or {})
     monkeypatch.setattr(discovery, "detect_proxy", lambda: detected)
     return discovery.build_route_plan(cfg)

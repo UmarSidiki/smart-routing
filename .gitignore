@@ -11,3 +11,11 @@ build/
 venv/
 *.swp
 .DS_Store
+
+# makepkg / flatpak-builder output
+*.pkg.tar.*
+*.src.tar.*
+packaging/**/src/
+packaging/**/pkg/
+.flatpak-builder/
+build-dir/

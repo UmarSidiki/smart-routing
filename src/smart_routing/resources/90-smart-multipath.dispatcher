@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # NetworkManager dispatcher hook for smart-multipath
-# Args: $1=interface, $2=action
+# Args: $1=interface (not needed), $2=action
 
-IFACE="$1"
 ACTION="$2"
 
 case "$ACTION" in

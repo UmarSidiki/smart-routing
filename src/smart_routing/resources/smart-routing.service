@@ -1,0 +1,27 @@
+[Unit]
+Description=Smart Routing: keep your internet connections combined
+After=network.target
+
+[Service]
+Type=notify
+# The person who set up Smart Routing. Their settings are read from here.
+Environment=SMART_ROUTING_HOME=@USER_HOME@
+ExecStart=/usr/local/bin/smart-routing daemon
+Restart=on-failure
+RestartSec=3
+WatchdogSec=60
+
+# It only needs to change routes and read settings. Nothing else.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ReadWritePaths=/run /etc/smart-routing
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_DAC_READ_SEARCH
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -34,7 +34,7 @@ def test_check_and_verify_reports():
     assert "Missing software:" in plain.describe_check({"dependencies": [{"name": "nmcli", "ok": False}]})
     assert "Yes, it is working" in plain.describe_verify({"checks": [{"name": "x", "ok": True}]})
     bad = plain.describe_verify({"checks": [{"name": "proxy host route present", "ok": False}]})
-    assert "route that protects your phone connection" in bad
+    assert "route that protects your proxy connection" in bad
 
 
 def test_user_home_override_and_default(monkeypatch):

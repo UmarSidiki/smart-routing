@@ -5,6 +5,8 @@ After=network.target
 [Service]
 Type=simple
 EnvironmentFile=@USER_HOME@/.config/tun2socks/config.env
+# The phone's address, written by the proxy hook. Read last, so it wins.
+EnvironmentFile=-/run/smart-routing/phone.env
 ExecStartPre=-/usr/bin/ip link delete ${TUN_INTERFACE}
 ExecStart=/usr/bin/tun2socks -device ${TUN_INTERFACE} -proxy ${PROXY_TYPE}://${PROXY_IP}:${PROXY_PORT}
 ExecStartPost=/usr/bin/sleep 2

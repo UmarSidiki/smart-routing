@@ -22,8 +22,8 @@ def test_setup_without_phone_skips_phone_files(monkeypatch):
 
 
 def test_setup_report_says_phone_files_not_needed():
-    res = {"results": [{"name": "tun2socks_service", "status": "skipped", "detail": "Not needed: no phone proxy"}]}
-    assert "Phone tunnel service: not needed" in plain.describe_setup(res)
+    res = {"results": [{"name": "tun2socks_service", "status": "skipped", "detail": "Not needed: no proxy"}]}
+    assert "Proxy tunnel service: not needed" in plain.describe_setup(res)
 
 
 def test_missing_phone_files_are_not_a_problem():
@@ -36,7 +36,6 @@ def test_missing_phone_files_are_not_a_problem():
 
 import os  # noqa: E402
 import time  # noqa: E402
-from pathlib import Path  # noqa: E402
 
 HOOK = """#!/bin/bash
 if ok; then

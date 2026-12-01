@@ -12,17 +12,27 @@ from .names import friendly_name
 _STEP_NAMES = {
     "os": "Detect your system",
     "deps": "Required software",
-    "tun2socks": "Phone tunnel program (tun2socks)",
-    "config.env": "Phone settings file",
-    "whitelist.txt": "Known phone Wi-Fi list",
+    "tun2socks": "Proxy tunnel program (tun2socks)",
+    "config.env": "Proxy settings file",
+    "whitelist.txt": "Known proxy networks list",
     "weights": "Connection shares file",
     "smart_multipath": "Sharing script",
     "dispatcher_90": "Network change hook",
     "sysctl": "System network settings",
-    "tun2socks_service": "Phone tunnel service",
-    "dispatcher_99": "Phone auto-detect hook",
+    "tun2socks_service": "Proxy tunnel service",
+    "dispatcher_99": "Proxy auto-detect hook",
     "cli_launcher": "Command line tool",
+    "daemon_unit": "Background service",
+    "background_service": "Background service",
+    "notify_path": "Alert watcher",
+    "notify_service": "Alert sender",
+    "alerts": "Desktop alerts",
+    "program_files": "Protected copy of the program",
+    "helper": "Permission helper",
+    "polkit_policy": "Permission message",
     "systemctl": "Reload system services",
+    "service_enable": "Turn on the background service",
+    "service_restart": "Start the background service",
     "sysctl --system": "Apply network settings",
     "smart-multipath": "Start sharing",
     "routes": "Smart Routing's routes",
@@ -47,6 +57,9 @@ _STATUS_WORDS = {
     "manual": "you need to do this yourself",
     "skipped": "not needed",
     "removed": "removed",
+    "stopped": "stopped",
+    "later": "will start at your next login",
+    "would-stop": "would be stopped",
     "restored": "your original put back",
     "unpatched": "Smart Routing's lines removed",
     "would-remove": "would be removed",
@@ -102,7 +115,7 @@ def describe_setup(res: dict) -> str:
     if missing:
         lines += ["", "Missing software: " + ", ".join(missing)]
     if optional:
-        lines += ["", "Optional, not installed: " + ", ".join(optional) + ". You only need these for a phone proxy or the IPv6 fix."]
+        lines += ["", "Optional, not installed: " + ", ".join(optional) + ". You only need these for a proxy or the IPv6 fix."]
     return "\n".join(lines)
 
 
@@ -114,14 +127,51 @@ def _step_name(r: dict) -> str:
     return _STEP_NAMES.get(name, name)
 
 
+_EVENT_SENTENCES = {
+    "proxy-connected": "Your proxy is connected. Its internet is being shared.",
+    "proxy-not-found": "You joined the proxy's network, but the proxy did not answer. Check that the proxy is running.",
+    "proxy-no-gateway": "You joined the proxy's network, but the proxy's address could not be found.",
+    "proxy-disconnected": "Your proxy was disconnected.",
+}
+
+
+def describe_event(event: dict | None) -> str:
+    """One plain sentence for the last proxy event, or an empty string."""
+    if not event:
+        return ""
+    return _EVENT_SENTENCES.get(event.get("name", ""), "")
+
+
+def paused_sentence(label: str) -> str:
+    """The one sentence for a connection that has no internet and was paused."""
+    return f"{label} has no internet right now, so it is paused."
+
+
+def describe_alert_result(res: dict) -> str:
+    """Say honestly what happened when an alert was sent."""
+    result = res.get("result", "")
+    if result == "shown":
+        if res.get("do_not_disturb") == "on":
+            return "We sent the alert, but Do Not Disturb is on, so your desktop is probably hiding it. The app still shows it."
+        return "We sent the alert. If you did not see it, your desktop may be hiding alerts."
+    if result == "no-server":
+        return "Your desktop has no alert program running, so alerts cannot be shown. The app still shows everything."
+    if result == "failed":
+        return "Your desktop did not accept the alert. The app still shows everything."
+    if result == "off":
+        return "Desktop alerts are turned off in Settings."
+    return "Nothing new to tell you."
+
+
 def describe_check(res: dict) -> str:
     """Turn the result of `smart-routing check` into a short plain report."""
     lines = []
     missing = [d for d in res.get("dependencies", []) if not d.get("ok") and not d.get("optional")]
     absent = [f for f in res.get("files", []) if not f.get("exists") and not f.get("optional")]
     errors = res.get("config_errors", [])
+    pf = res.get("program_files", "")
 
-    if not missing and not absent and not errors:
+    if not missing and not absent and not errors and pf not in ("missing", "outdated"):
         return "Everything looks fine. All required software and files are in place."
 
     if missing:
@@ -131,8 +181,12 @@ def describe_check(res: dict) -> str:
         lines += ["", "Not installed yet (setup will add these):"]
         lines += [f"  {f['path']}" for f in absent]
     if errors:
-        lines += ["", "Problems in your phone settings:"]
+        lines += ["", "Problems in your proxy settings:"]
         lines += [f"  {e}" for e in errors]
+    if pf == "missing":
+        lines += ["", "The protected copy of the program is not installed yet. Setup will add it."]
+    elif pf == "outdated":
+        lines += ["", "The protected copy of the program is out of date. Run Setup again to update it."]
     return "\n".join(lines).strip()
 
 
@@ -154,12 +208,12 @@ def _verify_name(name: str) -> str:
         "rp_filter.all==2": "A network safety setting is not set for sharing",
         "rp_filter.default==2": "A network safety setting is not set for sharing",
         "fib_multipath_hash_policy==1": "Sharing is not set to work per connection",
-        "config valid": "Your phone settings have a mistake",
+        "config valid": "Your proxy settings have a mistake",
         "metric10 multipath": "The shared route is missing or incomplete",
         "metric10 single default": "The main route is missing",
         "metric10 absent when no uplinks": "A leftover route exists with no connection behind it",
-        "proxy route avoids tun": "Traffic to your phone would loop through the tunnel",
-        "proxy host route present": "The route that protects your phone connection is missing",
+        "proxy route avoids tun": "Traffic to your proxy would loop through the tunnel",
+        "proxy host route present": "The route that protects your proxy connection is missing",
     }
     return table.get(name, name)
 
@@ -170,7 +224,7 @@ _LOG_RE = re.compile(r"^\w{3}\s+\d+\s+(\d{2}:\d{2}:\d{2})\s+\S+\s+([\w.-]+)(?:\[
 
 
 def _names(text: str) -> str:
-    """'enp5s0f3u1(via 10.0.0.1,w=1) tun0(dev,w=2)' -> 'Phone (USB), Phone tunnel (share 2)'."""
+    """'enp5s0f3u1(via 10.0.0.1,w=1) tun0(dev,w=2)' -> 'Phone (USB), Proxy tunnel (share 2)'."""
     out = []
     for name, w in re.findall(r"([\w.-]+)\([^)]*?w=(\d+)\)", text):
         out.append(friendly_name(name) + (f" (share {w})" if w != "1" else ""))
@@ -204,11 +258,11 @@ def describe_log_line(line: str) -> dict | None:
     elif msg.startswith("Pinned "):
         mm = re.match(r"Pinned ([\d.]+)/32 (?:via \S+ )?dev (\S+)", msg)
         if mm:
-            text = f"Protected the phone proxy: traffic to {mm.group(1)} always goes over {friendly_name(mm.group(2))}."
+            text = f"Protected the proxy: traffic to {mm.group(1)} always goes over {friendly_name(mm.group(2))}."
     elif msg.startswith("Excluding "):
         mm = re.match(r"Excluding (\S+)", msg)
         if mm:
-            text = f"{friendly_name(mm.group(1))} is kept for the phone proxy, so it is not shared."
+            text = f"{friendly_name(mm.group(1))} is kept for the proxy, so it is not shared."
     elif msg.startswith("Installed multipath default"):
         text = "Sharing across: " + (_names(msg) or msg.split(":", 1)[-1].strip()) + "."
     elif msg.startswith("Installed single default"):
@@ -222,9 +276,9 @@ def describe_log_line(line: str) -> dict | None:
         mm = re.match(r"Skipping (\S+)", msg)
         text = f"{friendly_name(mm.group(1)) if mm else ''} is switched off."
     elif msg.startswith("Removed stale"):
-        text = "Phone proxy is gone, so its protection was removed."
+        text = "The proxy is gone, so its protection was removed."
 
-    source = "Phone proxy" if "tun2socks" in tag else "Smart Routing"
+    source = "Proxy" if "tun2socks" in tag else "Smart Routing"
     return {"time": time, "text": text, "level": level, "technical": technical, "source": source}
 
 

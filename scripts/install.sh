@@ -47,6 +47,9 @@ mkdir -p "$BIN" "$APPS"
 for cmd in smart-routing smart-routing-gui; do
   ln -sf "$VENV/bin/$cmd" "$BIN/$cmd"
 done
+ICONS="$DATA/icons/hicolor/scalable/apps"
+mkdir -p "$ICONS"
+cp "$ROOT/src/smart_routing/resources/smart-routing.svg" "$ICONS/smart-routing.svg"
 cat > "$APPS/smart-routing.desktop" <<DESK
 [Desktop Entry]
 Type=Application
@@ -54,9 +57,9 @@ Name=Smart Routing
 GenericName=Combine internet connections
 Comment=Use all your internet connections at once
 Exec=$BIN/smart-routing-gui
-Icon=network-transmit-receive
+Icon=smart-routing
 Terminal=false
-Categories=Network;Settings;
+Categories=Network;
 Keywords=internet;network;multipath;load balancing;tether;
 StartupNotify=true
 DESK

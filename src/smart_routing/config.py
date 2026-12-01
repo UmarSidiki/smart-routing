@@ -6,8 +6,8 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
+from .fsutil import atomic_write
 
 
 def user_home() -> Path:
@@ -31,6 +31,19 @@ def user_home() -> Path:
     return Path.home()
 
 
+def user_name() -> str:
+    """Login name of the person using the app (the real user, even under pkexec)."""
+    import pwd
+
+    uid = os.environ.get("PKEXEC_UID") or os.environ.get("SUDO_UID")
+    try:
+        if uid and uid.isdigit():
+            return pwd.getpwuid(int(uid)).pw_name
+        return pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:
+        return os.environ.get("USER", "")
+
+
 DEFAULT_CONFIG_FILE = str(user_home() / ".config/tun2socks/config.env")
 DEFAULT_WHITELIST_FILE = str(user_home() / ".config/tun2socks/whitelist.txt")
 DEFAULT_WEIGHTS_FILE = "/etc/smart-multipath.weights"
@@ -47,6 +60,13 @@ def is_enabled(flag: str = DISABLED_FLAG) -> bool:
     return not Path(flag).exists()
 DEFAULT_SPEEDTEST_URL = "https://speed.cloudflare.com/__down?bytes=50000000"
 
+def is_ipv4(value: str) -> bool:
+    try:
+        return isinstance(ipaddress.ip_address(value), ipaddress.IPv4Address)
+    except ValueError:
+        return False
+
+
 ENV_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 IFACE_RE = re.compile(r"^[a-zA-Z0-9_.:-]+$")
 
@@ -58,7 +78,12 @@ class Tun2SocksConfig:
     proxy_type: str = "socks5"
     tun_interface: str = "tun0"
     proxy_mode: str = "auto"  # auto, manual or off
+    # auto, or the adapter that reaches the phone (a Wi-Fi name such as wlp3s0).
+    proxy_wifi: str = "auto"
     speedtest_url: str = DEFAULT_SPEEDTEST_URL
+    desktop_alerts: str = "on"  # on or off: show a banner for phone events
+    health_check: str = "on"  # on or off: pause a connection that has no internet
+    health_targets: str = "1.1.1.1:443,8.8.8.8:443"
     extra: dict[str, str] = field(default_factory=dict)
 
     @classmethod
@@ -88,8 +113,16 @@ class Tun2SocksConfig:
                 cfg.tun_interface = v or "tun0"
             elif k == "PROXY_MODE":
                 cfg.proxy_mode = v or "auto"
+            elif k == "PROXY_WIFI":
+                cfg.proxy_wifi = v or "auto"
             elif k == "SPEEDTEST_URL":
                 cfg.speedtest_url = v or DEFAULT_SPEEDTEST_URL
+            elif k == "DESKTOP_ALERTS":
+                cfg.desktop_alerts = v or "on"
+            elif k == "HEALTH_CHECK":
+                cfg.health_check = v or "on"
+            elif k == "HEALTH_TARGETS":
+                cfg.health_targets = v or "1.1.1.1:443,8.8.8.8:443"
             elif ENV_KEY_RE.match(k):
                 cfg.extra[k] = v
         return cfg
@@ -110,10 +143,64 @@ class Tun2SocksConfig:
             errors.append(f"Invalid TUN_INTERFACE: {self.tun_interface!r}")
         if self.proxy_mode not in PROXY_MODES:
             errors.append(f"Invalid PROXY_MODE: {self.proxy_mode!r} (use auto, manual or off)")
+        wifi = self.proxy_wifi or "auto"
+        if wifi != "auto" and not IFACE_RE.match(wifi):
+            errors.append(f"Invalid PROXY_WIFI: {self.proxy_wifi!r} (use auto or a connection name)")
+        if self.desktop_alerts not in ("on", "off"):
+            errors.append(f"Invalid DESKTOP_ALERTS: {self.desktop_alerts!r} (use on or off)")
+        if self.health_check not in ("on", "off"):
+            errors.append(f"Invalid HEALTH_CHECK: {self.health_check!r} (use on or off)")
+        if self.health_targets:
+            from .health import parse_targets
+
+            wanted = [p for p in self.health_targets.split(",") if p.strip()]
+            if len(parse_targets(self.health_targets)) != len(wanted):
+                errors.append(f"Invalid HEALTH_TARGETS: {self.health_targets!r} (use address:port, for example 1.1.1.1:443)")
         url = self.speedtest_url
         if not url.startswith(("http://", "https://")) or any(c in url for c in '"$`\\ \n'):
             errors.append(f"Invalid SPEEDTEST_URL: {url!r}")
         return errors
+
+    def sanitized(self) -> tuple["Tun2SocksConfig", list[str]]:
+        """A copy that is safe to use as root, and what had to be dropped.
+
+        This file lives in the user's home folder, so anything running as the
+        user can edit it. Bad values fall back to the defaults instead of
+        reaching a command.
+        """
+        safe = Tun2SocksConfig(
+            proxy_ip=self.proxy_ip, proxy_port=self.proxy_port, proxy_type=self.proxy_type,
+            tun_interface=self.tun_interface, proxy_mode=self.proxy_mode, proxy_wifi=self.proxy_wifi,
+            speedtest_url=self.speedtest_url, desktop_alerts=self.desktop_alerts, health_check=self.health_check,
+            health_targets=self.health_targets, extra=dict(self.extra),
+        )
+        dropped = []
+        if safe.proxy_ip and not is_ipv4(safe.proxy_ip):
+            dropped.append("PROXY_IP")
+            safe.proxy_ip = ""
+        if not IFACE_RE.match(safe.tun_interface or "") or safe.tun_interface.startswith("-"):
+            dropped.append("TUN_INTERFACE")
+            safe.tun_interface = "tun0"
+        if safe.proxy_mode not in PROXY_MODES:
+            dropped.append("PROXY_MODE")
+            safe.proxy_mode = "auto"
+        wifi = safe.proxy_wifi or "auto"
+        if wifi != "auto" and (not IFACE_RE.match(wifi) or wifi.startswith("-")):
+            dropped.append("PROXY_WIFI")
+            safe.proxy_wifi = "auto"
+        if safe.desktop_alerts not in ("on", "off"):
+            dropped.append("DESKTOP_ALERTS")
+            safe.desktop_alerts = "on"
+        if safe.health_check not in ("on", "off"):
+            dropped.append("HEALTH_CHECK")
+            safe.health_check = "on"
+        from .health import parse_targets
+
+        wanted = [p for p in safe.health_targets.split(",") if p.strip()]
+        if len(parse_targets(safe.health_targets)) != len(wanted):
+            dropped.append("HEALTH_TARGETS")
+            safe.health_targets = "1.1.1.1:443,8.8.8.8:443"
+        return safe, dropped
 
     def to_env(self) -> str:
         # Preserve known keys first in stable order; keep extras.
@@ -123,7 +210,11 @@ class Tun2SocksConfig:
             "PROXY_TYPE": self.proxy_type,
             "TUN_INTERFACE": self.tun_interface,
             "PROXY_MODE": self.proxy_mode,
+            "PROXY_WIFI": self.proxy_wifi or "auto",
             "SPEEDTEST_URL": self.speedtest_url,
+            "DESKTOP_ALERTS": self.desktop_alerts,
+            "HEALTH_CHECK": self.health_check,
+            "HEALTH_TARGETS": self.health_targets,
         }
         for k, v in self.extra.items():
             if k not in data:
@@ -139,10 +230,7 @@ class Tun2SocksConfig:
     def save(self, path: str | Path = DEFAULT_CONFIG_FILE) -> None:
         p = Path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(p.suffix + ".tmp")
-        tmp.write_text(self.to_env())
-        os.chmod(tmp, 0o644)
-        tmp.replace(p)
+        atomic_write(p, self.to_env())
 
 
 def load_weights(path: str | Path = DEFAULT_WEIGHTS_FILE) -> dict[str, int]:
@@ -172,10 +260,7 @@ def save_weights(weights: dict[str, int], path: str | Path = DEFAULT_WEIGHTS_FIL
     for iface in sorted(weights):
         if IFACE_RE.match(iface) and int(weights[iface]) >= 0:
             lines.append(f"{iface} {int(weights[iface])}")
-    tmp = p.with_suffix(p.suffix + ".tmp")
-    tmp.write_text("\n".join(lines) + "\n")
-    os.chmod(tmp, 0o644)
-    tmp.replace(p)
+    atomic_write(p, "\n".join(lines) + "\n")
 
 
 def load_whitelist(path: str | Path = DEFAULT_WHITELIST_FILE) -> list[str]:
@@ -198,10 +283,7 @@ def save_whitelist(entries: list[str], path: str | Path = DEFAULT_WHITELIST_FILE
         s = str(e).strip()
         if s and not s.startswith("#"):
             clean.append(s)
-    tmp = p.with_suffix(p.suffix + ".tmp")
-    tmp.write_text("\n".join(clean) + ("\n" if clean else ""))
-    os.chmod(tmp, 0o644)
-    tmp.replace(p)
+    atomic_write(p, "\n".join(clean) + ("\n" if clean else ""))
 
 
 PROXY_ARG_RE = re.compile(r"-proxy\s+(\w+)://([^:/\s]+):(\d+)")
@@ -223,13 +305,15 @@ def parse_tun2socks_cmdline(line: str) -> dict | None:
 
 
 def detect_proxy() -> dict | None:
-    """Find the phone proxy from the running tun2socks program, if there is one."""
+    """Find the proxy from the running tun2socks program, if there is one."""
     try:
         p = subprocess.run(["pgrep", "-a", "-x", "tun2socks"], capture_output=True, text=True, timeout=4)
     except Exception:
         return None
     for line in p.stdout.splitlines():
         found = parse_tun2socks_cmdline(line)
-        if found:
+        # Any program can be named tun2socks. Trust only a plain address and name.
+        if found and is_ipv4(found["ip"]) and IFACE_RE.match(found["tun_interface"]) \
+                and not found["tun_interface"].startswith("-"):
             return found
     return None

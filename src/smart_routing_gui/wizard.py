@@ -1,6 +1,6 @@
 """First-run setup wizard.
 
-Five screens: Welcome, Your system, Phone proxy, Install, Done.
+Five screens: Welcome, Your system, Proxy, Install, Done.
 It asks a new user one question at most, and needs the password once.
 """
 from __future__ import annotations
@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 from PyQt6.QtCore import QThread, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QGuiApplication
+from PyQt6.QtGui import QFont, QGuiApplication
 from PyQt6.QtWidgets import (
     QButtonGroup,
     QDialog,
@@ -46,7 +46,7 @@ def setup_args(phone: str) -> list[str]:
 
 
 def proxy_mode_for(phone: str) -> str:
-    """Yes and Not sure both use Automatic: it only acts when a phone proxy is really running."""
+    """Yes and Not sure both use Automatic: it only acts when a proxy is really running."""
     return "off" if phone == PHONE_NO else "auto"
 
 
@@ -206,7 +206,7 @@ class SetupWizard(QDialog):
             if d.get("ok"):
                 rows.append(f"<span style='color:{GREEN}'>✓ Ready</span>: {d['name']}")
             elif d.get("optional"):
-                rows.append(f"<span style='color:{GREY}'>– Optional</span>: {d['name']} (only for a phone proxy)")
+                rows.append(f"<span style='color:{GREY}'>– Optional</span>: {d['name']} (only for a proxy)")
             else:
                 rows.append(f"<span style='color:{AMBER}'>↓ Will be installed</span>: {d['name']}")
         self.system_list.setText("<br>".join(rows) or "Could not check. Setup will still try.")
@@ -214,8 +214,8 @@ class SetupWizard(QDialog):
 
     def _page_phone(self):
         v = self._page()
-        v.addWidget(_title("Phone proxy"))
-        v.addWidget(_text("Do you use a phone that shares its mobile data through a proxy app (for example Every Proxy or Easy Proxy)?"))
+        v.addWidget(_title("Proxy"))
+        v.addWidget(_text("Do you use a proxy to reach the internet? It can be a phone that shares its mobile data through a proxy app (for example Easy Proxy), another computer, or a server."))
         self.phone_group = QButtonGroup(self)
         for key, label in [
             (PHONE_YES, "Yes"),
@@ -249,15 +249,15 @@ class SetupWizard(QDialog):
             if helper:
                 self.t2s_btn.setText(f"Install tun2socks (opens a terminal with {helper})")
                 self.t2s_btn.show()
-                self.phone_note.setText("The phone proxy needs a program called tun2socks. "
+                self.phone_note.setText("The proxy needs a program called tun2socks. "
                                         "You can install it now, or later. Setup works either way.")
             else:
                 self.phone_note.setText(
-                    "The phone proxy needs a program called tun2socks, from the Arch User Repository (AUR). "
+                    "The proxy needs a program called tun2socks, from the Arch User Repository (AUR). "
                     f"Install the package <b>{TUN2SOCKS_PACKAGE}</b> with your AUR helper, then run setup again. "
                     "You can carry on now: your other connections work without it.")
         elif choice == PHONE_NO:
-            self.phone_note.setText("Smart Routing will skip the phone files. You can change this later in Settings.")
+            self.phone_note.setText("Smart Routing will skip the proxy files. You can change this later in Settings.")
         else:
             self.phone_note.setText("")
 
@@ -361,7 +361,7 @@ class SetupWizard(QDialog):
         if i == 2:
             self._phone_changed()
         self.stack.setCurrentIndex(i)
-        names = ["Welcome", "Your system", "Phone proxy", "Install", "Done"]
+        names = ["Welcome", "Your system", "Proxy", "Install", "Done"]
         self.steps.setText("   ›   ".join(f"<b>{n}</b>" if k == i else n for k, n in enumerate(names)))
         self.steps.setTextFormat(Qt.TextFormat.RichText)
         self.back_btn.setVisible(0 < i < 4)

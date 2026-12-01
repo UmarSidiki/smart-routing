@@ -11,7 +11,7 @@ def test_plan_excludes_proxy_underlying_when_tun_up(monkeypatch):
         InterfaceInfo(name="tun0", state="UP", ipv4=["10.250.0.1"], gateway=None, is_tun=True),
     ]
     monkeypatch.setattr(discovery, "get_interfaces", lambda: ifaces)
-    monkeypatch.setattr(discovery, "find_proxy_underlying", lambda ip, tun_if: "wlan0")
+    monkeypatch.setattr(discovery, "find_proxy_underlying", lambda ip, tun_if, **kw: "wlan0")
     monkeypatch.setattr(discovery, "load_weights", lambda p: {"tun0": 2, "enp5s0f3u1": 3})
     plan = discovery.build_route_plan(cfg)
     names = [u.name for u in plan.uplinks]
@@ -28,7 +28,7 @@ def test_plan_includes_wlan_when_tun_down(monkeypatch):
         InterfaceInfo(name="tun0", state="DOWN", ipv4=[], gateway=None, is_tun=True),
     ]
     monkeypatch.setattr(discovery, "get_interfaces", lambda: ifaces)
-    monkeypatch.setattr(discovery, "find_proxy_underlying", lambda ip, tun_if: "wlan0")
+    monkeypatch.setattr(discovery, "find_proxy_underlying", lambda ip, tun_if, **kw: "wlan0")
     monkeypatch.setattr(discovery, "load_weights", lambda p: {})
     plan = discovery.build_route_plan(cfg)
     names = [u.name for u in plan.uplinks]

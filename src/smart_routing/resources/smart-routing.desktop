@@ -1,9 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=Smart Routing Manager
-Comment=Manage dynamic multi-WAN routing and tun2socks
+Name=Smart Routing
+GenericName=Combine internet connections
+Comment=Use all your internet connections at once
 Exec=smart-routing-gui
-Icon=network-transmit-receive
+Icon=smart-routing
 Terminal=false
-Categories=Network;Settings;System;
+Categories=Network;
+Keywords=internet;network;multipath;load balancing;tether;proxy;
 StartupNotify=true

@@ -6,10 +6,19 @@ from dataclasses import dataclass, asdict
 from pathlib import Path
 
 from .config import DEFAULT_CONFIG_FILE, DEFAULT_WHITELIST_FILE, Tun2SocksConfig, save_weights
+from . import program_files
 from .diagnostics import check_dependencies
 from .privileges import is_root
-from .systemd_nm import ASSETS, install_asset, patch_99_tun2socks
+from .fsutil import atomic_write
+from .systemd_nm import ASSETS, install_asset, install_bytes, patch_99_tun2socks
 
+
+SERVICE_NAME = "smart-routing.service"
+OPTIONAL_STEPS = ("service_enable", "service_restart")
+# Where these live is defined once, in systemd_nm.ASSETS.
+DAEMON_UNIT = ASSETS["daemon_unit"]["dst"]
+NOTIFY_PATH_UNIT = "smart-routing-notify.path"
+NOTIFY_FILES = [ASSETS["notify_path"]["dst"], ASSETS["notify_service"]["dst"]]
 
 ARCH_DEPS = ["python", "python-pyqt6", "polkit", "iproute2", "systemd", "networkmanager", "jq"]
 ARCH_OPTIONAL = ["tun2socks"]
@@ -68,7 +77,7 @@ def install_dependencies(dry_run: bool = False) -> list[StepResult]:
             missing.append(pkg)
     if shutil.which("tun2socks") is None:
         # tun2socks may be in AUR; don't hard-fail automated pacman -S
-        results.append(StepResult("tun2socks", "skipped", "tun2socks is not installed. You only need it to use a phone as a proxy."))
+        results.append(StepResult("tun2socks", "skipped", "tun2socks is not installed. You only need it to use a proxy."))
     if not missing:
         results.append(StepResult("deps", "unchanged", "All pacman dependencies present"))
         return results
@@ -118,9 +127,23 @@ def ensure_config_files(dry_run: bool = False) -> list[StepResult]:
     return results
 
 
+def launcher_text() -> str:
+    """The `smart-routing` command. It must not trust the caller's Python settings,
+    because root may run it (hooks, sudo)."""
+    return (
+        "#!/bin/sh\n"
+        f"exec /usr/bin/python3 -I -c 'import sys; sys.path.insert(0, \"{program_files.lib_for_root()}\"); "
+        "from smart_routing.cli import main; raise SystemExit(main(sys.argv[1:]))' \"$@\"\n"
+    )
+
+
 def install_assets(dry_run: bool = False, phone: bool = True) -> list[StepResult]:
     results = []
-    for name in ["smart_multipath", "dispatcher_90", "sysctl"]:
+    # First: the root-owned copy of the code and the helper. Everything that
+    # runs as root later uses them, not the folder the app was started from.
+    for r in program_files.install(dry_run=dry_run):
+        results.append(StepResult(r["name"], r["status"], r.get("detail") or r.get("path", ""), r.get("backup")))
+    for name in ["smart_multipath", "dispatcher_90", "sysctl", "daemon_unit", "notify_path", "notify_service"]:
         r = install_asset(name, dry_run=dry_run)
         results.append(StepResult(name, r["status"], r.get("path", ""), r.get("backup")))
     if phone:
@@ -130,43 +153,62 @@ def install_assets(dry_run: bool = False, phone: bool = True) -> list[StepResult
         results.append(StepResult(r["name"], r["status"], r.get("path", ""), r.get("backup")))
     else:
         for name in ("tun2socks_service", "dispatcher_99"):
-            results.append(StepResult(name, "skipped", "Not needed: no phone proxy"))
-    # CLI launcher
-    launcher = Path("/usr/local/bin/smart-routing")
-    from .privileges import package_root
-
-    content = (
-        "#!/usr/bin/env bash\n"
-        f'export PYTHONPATH="{package_root()}${{PYTHONPATH:+:$PYTHONPATH}}"\n'
-        'exec /usr/bin/python3 -m smart_routing.cli "$@"\n'
-    )
-    if launcher.exists() and launcher.read_text(errors="ignore") == content:
-        results.append(StepResult("cli_launcher", "unchanged", str(launcher)))
-    elif dry_run:
-        results.append(StepResult("cli_launcher", "would-install", str(launcher)))
-    else:
-        launcher.parent.mkdir(parents=True, exist_ok=True)
-        backup = None
-        if launcher.exists():
-            from .systemd_nm import backup_file
-            backup = backup_file(launcher)
-        tmp = launcher.with_suffix(".tmp")
-        tmp.write_text(content)
-        tmp.chmod(0o755)
-        tmp.replace(launcher)
-        results.append(StepResult("cli_launcher", "installed", str(launcher), backup))
+            results.append(StepResult(name, "skipped", "Not needed: no proxy"))
+    # CLI launcher. Runs the root-owned copy, ignores the caller's Python settings.
+    r = install_bytes(Path("/usr/local/bin/smart-routing"), launcher_text().encode(), 0o755, "cli_launcher", dry_run)
+    results.append(StepResult(r["name"], r["status"], r["path"], r.get("backup")))
     return results
+
+
+def _user_systemctl(verb: str) -> subprocess.CompletedProcess | None:
+    """Run `systemctl --user <verb>` on the alert watcher in the owner's own session.
+
+    None when there is no ordinary owner to do it for (running as root with no user).
+    """
+    from .config import user_name
+
+    owner = user_name()
+    if not owner or owner == "root":
+        return None
+    return _run(["systemctl", "--machine", f"{owner}@.host", "--user", verb, NOTIFY_PATH_UNIT])
+
+
+def _enable_alerts(dry_run: bool) -> list[StepResult]:
+    """Turn on the alert watcher for every user, and start it for the owner now.
+
+    Starting it now is best effort: the owner's session may not be reachable
+    (no graphical login yet). Then it starts at their next login.
+    """
+    if dry_run:
+        return [StepResult("alerts", "would-run", f"systemctl --global enable {NOTIFY_PATH_UNIT}")]
+    p = _run(["systemctl", "--global", "enable", NOTIFY_PATH_UNIT])
+    if p.returncode != 0:
+        return [StepResult("alerts", "failed", (p.stderr or p.stdout).strip()[-300:])]
+    start = _user_systemctl("start")
+    if start is not None and start.returncode != 0:
+        return [StepResult("alerts", "later", "Alerts start the next time you log in.")]
+    return [StepResult("alerts", "ok", "")]
 
 
 def apply_system(dry_run: bool = False) -> list[StepResult]:
     results = []
-    cmds = [["systemctl", "daemon-reload"], ["sysctl", "--system"]]
-    for cmd in cmds:
+    # restart (not just start) so a service that is already running picks up new code.
+    cmds = [
+        ("systemctl", ["systemctl", "daemon-reload"]),
+        ("sysctl", ["sysctl", "--system"]),
+        ("service_enable", ["systemctl", "enable", SERVICE_NAME]),
+        ("service_restart", ["systemctl", "restart", SERVICE_NAME]),
+    ]
+    for name, cmd in cmds:
         if dry_run:
-            results.append(StepResult(cmd[0], "would-run", " ".join(cmd)))
+            results.append(StepResult(name, "would-run", " ".join(cmd)))
             continue
         p = _run(cmd)
-        results.append(StepResult(cmd[0], "ok" if p.returncode == 0 else "failed", (p.stdout or p.stderr).strip()[-400:]))
+        # The background service is optional: routing works without it. If it cannot
+        # start, ask for a look instead of failing the whole Setup.
+        bad = "manual" if name in OPTIONAL_STEPS else "failed"
+        results.append(StepResult(name, "ok" if p.returncode == 0 else bad, (p.stdout or p.stderr).strip()[-400:]))
+    results.extend(_enable_alerts(dry_run))
     # run smart-multipath once
     sm = Path("/usr/local/bin/smart-multipath.sh")
     if sm.exists():
@@ -205,6 +247,10 @@ OWNED_FILES = [
     Path("/etc/NetworkManager/dispatcher.d/90-smart-multipath"),
     Path("/etc/sysctl.d/99-multipath.conf"),
     Path("/etc/smart-multipath.weights"),
+    program_files.HELPER_PATH,
+    program_files.POLICY_PATH,
+    DAEMON_UNIT,
+    *NOTIFY_FILES,
 ]
 OWNED_DIRS = [Path("/etc/smart-routing")]
 SERVICE = Path("/etc/systemd/system/tun2socks.service")
@@ -223,7 +269,7 @@ def find_backups(path: Path) -> list[Path]:
 
 
 def unpatch_hook_text(text: str) -> str:
-    """Remove only the lines Smart Routing added to your own phone hook."""
+    """Remove only the lines Smart Routing added to your own proxy hook."""
     out = []
     for line in text.splitlines(keepends=True):
         if line.strip() in HOOK_LINES:
@@ -243,6 +289,24 @@ def uninstall(dry_run: bool = False, proxy_ip: str | None = None) -> dict:
     if not is_root() and not dry_run:
         return {"ok": False, "error": "Removing needs root; run through pkexec or sudo"}
     results: list[StepResult] = []
+
+    # 0. Stop the background service first. Left running, it would put the
+    #    routes back as soon as they are removed.
+    if DAEMON_UNIT.exists():
+        if dry_run:
+            results.append(StepResult("background_service", "would-stop", SERVICE_NAME))
+        else:
+            p = _run(["systemctl", "disable", "--now", SERVICE_NAME])
+            results.append(StepResult("background_service", "stopped" if p.returncode == 0 else "failed",
+                                      (p.stderr or "").strip()[-300:] or SERVICE_NAME))
+
+    if any(f.exists() for f in NOTIFY_FILES):
+        if dry_run:
+            results.append(StepResult("alerts", "would-stop", NOTIFY_PATH_UNIT))
+        else:
+            _run(["systemctl", "--global", "disable", NOTIFY_PATH_UNIT])
+            _user_systemctl("stop")
+            results.append(StepResult("alerts", "stopped", NOTIFY_PATH_UNIT))
 
     # 1. Routes first, so normal internet carries on.
     if dry_run:
@@ -281,10 +345,7 @@ def uninstall(dry_run: bool = False, proxy_ip: str | None = None) -> dict:
         cleaned = unpatch_hook_text(text)
         if cleaned != text:
             def write_hook():
-                tmp = PHONE_HOOK.with_suffix(".tmp")
-                tmp.write_text(cleaned)
-                tmp.chmod(PHONE_HOOK.stat().st_mode & 0o777)
-                tmp.replace(PHONE_HOOK)
+                atomic_write(PHONE_HOOK, cleaned, PHONE_HOOK.stat().st_mode & 0o777)
             attempt("dispatcher_99", "unpatched", str(PHONE_HOOK), write_hook)
 
     # 4. Phone tunnel service: put your original back if Setup replaced it.
@@ -298,7 +359,13 @@ def uninstall(dry_run: bool = False, proxy_ip: str | None = None) -> dict:
             else:
                 attempt("tun2socks_service", "removed", str(SERVICE), SERVICE.unlink)
 
-    # 5. Tell systemd.
+    # 5. The root-owned copy of the code goes last. This command may be running
+    #    from it, and everything it needs is already loaded.
+    for d in (program_files.INSTALL_ROOT, program_files.HELPER_PATH.parent):
+        if d.exists():
+            attempt("program_files", "removed", str(d), lambda d=d: shutil.rmtree(d))
+
+    # 6. Tell systemd.
     if dry_run:
         results.append(StepResult("systemctl", "would-run", "systemctl daemon-reload"))
     else:

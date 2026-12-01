@@ -1,21 +1,19 @@
 #!/usr/bin/env bash
+# Run the tests, offscreen. Uses the project's .venv if there is one, else the system Python.
+#
+#   ./scripts/test.sh            everything
+#   ./scripts/test.sh -k health  extra arguments go to pytest
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 export PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
 export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}"
 
-if command -v pytest >/dev/null 2>&1; then
-    exec pytest "$@"
-elif python3 -m pytest --version >/dev/null 2>&1; then
-    exec python3 -m pytest "$@"
-elif [[ -x "$HOME/.local/share/smart-routing/venv/bin/pytest" ]]; then
-    exec "$HOME/.local/share/smart-routing/venv/bin/pytest" "$@"
-else
-    FALLBACK=$(find /tmp -name pytest -path "*/bin/pytest" 2>/dev/null | head -n1 || true)
-    if [[ -n "$FALLBACK" && -x "$FALLBACK" ]]; then
-        exec "$FALLBACK" "$@"
+for python in "$ROOT/.venv/bin/python" python3; do
+    if command -v "$python" >/dev/null 2>&1 && "$python" -m pytest --version >/dev/null 2>&1; then
+        exec "$python" -m pytest "$@"
     fi
-    echo "pytest not found. Install it with: sudo pacman -S python-pytest (Arch) or pip install pytest" >&2
-    exit 1
-fi
+done
+echo "pytest was not found. Make an environment:" >&2
+echo "  python3 -m venv --system-site-packages .venv && .venv/bin/pip install -e '.[gui,dev]'" >&2
+exit 1

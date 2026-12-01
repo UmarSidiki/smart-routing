@@ -41,6 +41,7 @@ class RoutePlan:
     uplinks: list[Uplink] = field(default_factory=list)
     proxy_mode: str = "auto"
     switched_off: list[str] = field(default_factory=list)
+    unhealthy: list[str] = field(default_factory=list)  # paused: no internet right now
     warnings: list[str] = field(default_factory=list)
     actions: list[str] = field(default_factory=list)
 

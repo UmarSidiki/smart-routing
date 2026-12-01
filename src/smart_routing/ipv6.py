@@ -1,6 +1,6 @@
 """IPv6 bypass check.
 
-The phone tunnel only carries IPv4. If the hotspot Wi-Fi has a public IPv6
+The proxy tunnel only carries IPv4. If the connection that reaches the proxy has a public IPv6
 address, sites that prefer IPv6 can go around the tunnel.
 """
 from __future__ import annotations

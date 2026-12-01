@@ -1,7 +1,6 @@
 """GUI button tests. Qt runs headless and the password step (pkexec) is replaced,
 so nothing touches the real system."""
 import os
-
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -26,6 +25,7 @@ def win(qapp, monkeypatch):
         return 0, "ok", ""
 
     monkeypatch.setattr(gui, "pkexec", fake_pkexec)
+    monkeypatch.setattr(gui.networks_mod, "saved_networks", lambda: [])  # no real nmcli in tests
     monkeypatch.setattr(gui.Main, "info", lambda self, m: None)
     monkeypatch.setattr(gui.Main, "err", lambda self, m: None)
     w = gui.Main()
@@ -79,7 +79,7 @@ def test_main_switch_off_asks_first(win, monkeypatch):
 def test_advanced_menu_opens_pages_and_back_goes_home(win):
     assert win.stack.currentWidget() is win.home
     titles = [a.text() for a in win.adv_btn.menu().actions() if a.text()]
-    assert titles[:4] == ["Connection details", "Settings: phone proxy and speed test", "Check and repair", "Activity"]
+    assert titles[:4] == ["Connection details", "Settings: proxy and speed test", "Check and repair", "Activity"]
     assert "Run setup again" in titles
     win.adv_btn.menu().actions()[1].trigger()
     assert win.current_page() is win.config_tab and win.adv_title.text() == "Settings"
@@ -143,10 +143,15 @@ def test_headline_colour_follows_state(win):
     assert gui.state_color("Not set up yet") == "#5b6470"
 
 
-def test_privileged_commands_carry_the_package_folder():
+def test_privileged_commands_carry_the_package_folder(monkeypatch):
+    """From a source folder, only `setup` may run as root from it. Everything else needs Setup first."""
+    from smart_routing import program_files
     from smart_routing.privileges import package_root, with_package_path
 
-    argv = ["/usr/bin/python3", "-m", "smart_routing.cli", "ipv6", "fix"]
+    monkeypatch.setattr(program_files, "tree_is_trusted", lambda: False)
+    monkeypatch.setattr(program_files, "helper_ready", lambda: False)
+    monkeypatch.delenv("SMART_ROUTING_ALLOW_TREE", raising=False)
+    argv = ["/usr/bin/python3", "-m", "smart_routing.cli", "setup", "--json"]
     out = with_package_path(argv)
     assert out[:2] == ["env", f"PYTHONPATH={package_root()}"]
     assert out[2:] == argv
@@ -154,20 +159,33 @@ def test_privileged_commands_carry_the_package_folder():
     assert with_package_path(["bash", "-lc", "true"]) == ["bash", "-lc", "true"]
 
 
-def test_gui_elevates_with_the_package_folder(qapp, monkeypatch):
+def test_gui_elevates_through_the_helper_when_setup_is_done(qapp, monkeypatch):
+    from smart_routing import program_files
+
     seen = {}
 
     def fake_run_cmd(cmd, timeout=30):
         seen["cmd"] = cmd
         return 0, "", ""
 
+    monkeypatch.setattr(program_files, "helper_ready", lambda: True)
     monkeypatch.setattr(gui, "run_cmd", fake_run_cmd)
     gui.pkexec(gui.cli_args("ipv6", "fix"))  # the real wrapper, not the stand-in
-    assert seen["cmd"][0] == "pkexec" and seen["cmd"][1] == "env"
-    assert seen["cmd"][2].startswith("PYTHONPATH=")
+    assert seen["cmd"] == ["pkexec", str(program_files.HELPER_PATH), "ipv6", "fix"]
 
 
-# ---------- speed test, switches and the optional phone proxy ----------
+def test_gui_says_what_to_do_when_setup_is_missing(qapp, monkeypatch):
+    from smart_routing import program_files
+
+    monkeypatch.setattr(program_files, "tree_is_trusted", lambda: False)
+    monkeypatch.setattr(program_files, "helper_ready", lambda: False)
+    monkeypatch.delenv("SMART_ROUTING_ALLOW_TREE", raising=False)
+    monkeypatch.setattr(gui, "run_cmd", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not run")))
+    rc, out, err = gui.pkexec(gui.cli_args("shares", "eno1=2"))
+    assert rc == 1 and "Set up" in err
+
+
+# ---------- speed test, switches and the optional proxy ----------
 
 FAKE = {
     "plan": {
@@ -201,7 +219,7 @@ def test_home_table_shows_switches(win, monkeypatch):
     assert "docker0" not in cells                      # no internet path, not listed
     assert cells["enp5s0f3u1"] == ("On", gui.Qt.CheckState.Checked)
     assert cells["eno1"] == ("Off", gui.Qt.CheckState.Unchecked)
-    assert cells["wlan0"][1] is None and cells["wlan0"][0] == "Kept for phone proxy"
+    assert cells["wlan0"][1] is None and cells["wlan0"][0] == "Kept for proxy"
 
 
 def test_untick_switches_connection_off(win, monkeypatch):
@@ -289,7 +307,7 @@ def test_slow_connection_gets_a_plain_hint(win):
     win._on_speed_done({"ok": True, "mbps": 19.0, "streams": 8, "error": ""})
     text = win.home_speed_line.text()
     assert "All together: 19.0 Mbps" in text
-    assert "Phone tunnel is slow or not answering. You can untick it" in text
+    assert "Proxy tunnel is slow or not answering. You can untick it" in text
 
 
 def test_remove_button_previews_then_asks(win, monkeypatch):
@@ -332,17 +350,13 @@ def test_refresh_checks_in_process(win, monkeypatch):
     })
     win.refresh_checks()
     assert win.checks_table.rowCount() == 1
-    assert "Phone settings are valid" in win.checks_table.item(0, 0).text()
+    assert "Proxy settings are valid" in win.checks_table.item(0, 0).text()
 
 
 def test_detect_proxy_now_in_process(win, monkeypatch):
-    class FakeCfg:
-        proxy_ip = "192.168.1.50"
-        proxy_port = "8080"
-        proxy_type = "socks5"
-        tun_interface = "tun0"
-
-    monkeypatch.setattr(gui, "detect_proxy", lambda: FakeCfg())
+    # The real detect_proxy() returns a dict. A fake object here once hid a crash.
+    found = {"type": "socks5", "ip": "192.168.1.50", "port": "8080", "tun_interface": "tun0"}
+    monkeypatch.setattr(gui, "detect_proxy", lambda: found)
     win.detect_proxy_now()
     assert win.cfg_proxy_ip.text() == "192.168.1.50"
     assert win.cfg_proxy_port.text() == "8080"

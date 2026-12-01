@@ -28,6 +28,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QListWidget,
+    QListWidgetItem,
     QMenu,
     QStackedWidget,
     QToolButton,
@@ -35,6 +36,7 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QMessageBox,
+    QScrollArea,
     QPlainTextEdit,
     QPushButton,
     QTableWidget,
@@ -43,20 +45,25 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from smart_routing import health as health_mod
+from smart_routing import networks as networks_mod
+from smart_routing import notify as notify_mod
 from smart_routing import speedtest as speed_mod
 from smart_routing import traffic
 from smart_routing.config import (
     DEFAULT_CONFIG_FILE,
     DEFAULT_WEIGHTS_FILE,
     DEFAULT_WHITELIST_FILE,
+    load_whitelist,
+    save_whitelist,
     Tun2SocksConfig,
     detect_proxy,
     load_weights,
 )
 from smart_routing.diagnostics import check_dependencies, check_files, verify_system
-from smart_routing.names import friendly_name
-from smart_routing.plain import _verify_name, describe_check, describe_log_line, describe_setup, describe_verify, group_log_entries
-from smart_routing.privileges import with_package_path
+from smart_routing.names import display_names, friendly_name
+from smart_routing.plain import _verify_name, describe_alert_result, describe_check, describe_event, paused_sentence, describe_log_line, describe_setup, describe_verify, group_log_entries
+from smart_routing.privileges import SetupNeeded, with_package_path
 from smart_routing.routing import apply_current
 from smart_routing.shares import MAX_SHARE, from_speeds
 from smart_routing.status import get_status_data
@@ -112,11 +119,22 @@ def ip_json(*args: str):
 
 
 def pkexec(args: list[str], timeout: int = 120) -> tuple[int, str, str]:
-    return run_cmd(["pkexec"] + with_package_path(args), timeout=timeout)
+    try:
+        cmd = ["pkexec"] + with_package_path(args)
+    except SetupNeeded as e:
+        return 1, "", str(e)
+    return run_cmd(cmd, timeout=timeout)
 
 
 def cli_args(*args: str) -> list[str]:
     return [sys.executable, "-m", "smart_routing.cli", *args]
+
+
+# The smallest the window can be made. Pages scroll when it is smaller than they need.
+MIN_WINDOW = (720, 480)
+
+# Proxy events that mean something needs the person. Others show in the table.
+PROBLEM_EVENTS = ("proxy-not-found", "proxy-no-gateway")
 
 
 def state_color(headline: str) -> str:
@@ -140,7 +158,12 @@ def summarize_health(data: dict, is_set_up: bool) -> tuple[str, str, str, str]:
                 "Turn on", "enable")
     plan = data.get("plan", {})
     uplinks = plan.get("uplinks", [])
-    warnings = plan.get("warnings", [])
+    # A paused connection is not a fault to fix. It comes back by itself.
+    paused = plan.get("unhealthy", [])
+    labels = display_names(paused)
+    pause_notes = [paused_sentence(labels.get(n, n)) for n in paused]
+    warnings = [w for w in plan.get("warnings", []) if w not in pause_notes]
+    pause_detail = " ".join(pause_notes + ["It comes back by itself when it works again."]) if pause_notes else ""
     n = len(uplinks)
     managed = [r for r in data.get("default_routes", []) if r.get("metric") == 10]
     if n >= 1 and not managed and "default_routes" in data:
@@ -149,15 +172,15 @@ def summarize_health(data: dict, is_set_up: bool) -> tuple[str, str, str, str]:
                 "Fix it", "fix")
     if n == 0:
         return ("No connection found",
-                "Plug in a cable, join Wi-Fi or connect your phone. Smart Routing will pick it up.",
+                "Plug in a cable, join Wi-Fi or connect your phone or proxy. Smart Routing will pick it up.",
                 "Check again", "fix")
     if warnings:
         return ("Needs attention", warnings[0], "Fix it", "fix")
     if n == 1:
         return ("Working, with one connection",
-                "Add a second connection and Smart Routing will share traffic between them.", "", "none")
+                pause_detail or "Add a second connection and Smart Routing will share traffic between them.", "", "none")
     return (f"Working, sharing {n} connections",
-            "New downloads and web pages are spread across your connections.", "", "none")
+            pause_detail or "New downloads and web pages are spread across your connections.", "", "none")
 
 
 def speed_cell(r: dict) -> str:
@@ -169,6 +192,25 @@ def speed_cell(r: dict) -> str:
 def is_connection(name: str, tun_if: str) -> bool:
     from smart_routing.discovery import is_candidate_iface
     return name == tun_if or is_candidate_iface(name)
+
+
+def app_icon() -> QIcon:
+    """The app icon: the installed theme icon if there is one, else the copy bundled with the program."""
+    bundled = Path(__file__).resolve().parent.parent / "smart_routing" / "resources" / "smart-routing.svg"
+    return QIcon.fromTheme("smart-routing", QIcon(str(bundled)))
+
+
+def scrolling(page: QWidget) -> QScrollArea:
+    """Let a page scroll instead of forcing the whole window to be as tall as the page.
+
+    Without this, the tallest page (Settings) set a minimum window height of about 1000 px,
+    so the window could not be made shorter, and did not fit a small laptop screen.
+    """
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    area.setWidget(page)
+    return area
 
 
 def card(title: str) -> tuple[QGroupBox, QVBoxLayout]:
@@ -199,6 +241,24 @@ def mark_item(ok: bool | None, text: str) -> QTableWidgetItem:
     it = QTableWidgetItem(f"{sym}  {text}")
     it.setForeground(QColor(color))
     return it
+
+
+# ---------------------------------------------------------------- proxy scan thread
+
+class ProxyScanWorker(QThread):
+    """Looks for a proxy on the networks you are connected to, without freezing the window."""
+
+    done = pyqtSignal(list)
+
+    def __init__(self, ports: list[int], parent=None):
+        super().__init__(parent)
+        self.ports = ports
+
+    def run(self):
+        try:
+            self.done.emit(networks_mod.find_proxies(self.ports))
+        except Exception:
+            self.done.emit([])
 
 
 # ---------------------------------------------------------------- speed test thread
@@ -235,8 +295,9 @@ class Main(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Smart Routing")
-        self.setWindowIcon(QIcon.fromTheme("network-transmit-receive"))
+        self.setWindowIcon(app_icon())
         self.resize(1120, 760)
+        self.setMinimumSize(*MIN_WINDOW)  # small enough for a laptop screen; pages scroll
         self.setStyleSheet(STYLE)
 
         root = QWidget()
@@ -322,8 +383,10 @@ class Main(QMainWindow):
             self.nav.addItem(title)
         body.addWidget(self.nav)
         self.adv_stack = QStackedWidget()
+        self._page_frames: dict[QWidget, QScrollArea] = {}
         for w, _t in self.ADV_PAGES:
-            self.adv_stack.addWidget(w)
+            self._page_frames[w] = scrolling(w)
+            self.adv_stack.addWidget(self._page_frames[w])
         body.addWidget(self.adv_stack, 1)
         outer.addLayout(body, 1)
         self.nav.currentRowChanged.connect(self._nav_changed)
@@ -332,7 +395,7 @@ class Main(QMainWindow):
         if row < 0:
             return
         w, title = self.ADV_PAGES[row]
-        self.adv_stack.setCurrentWidget(w)
+        self.adv_stack.setCurrentWidget(self._page_frames[w])
         self.adv_title.setText(title)
         self._on_page_shown(w)
 
@@ -352,7 +415,8 @@ class Main(QMainWindow):
     def current_page(self) -> QWidget:
         if self.stack.currentWidget() is self.home:
             return self.home
-        return self.adv_stack.currentWidget()
+        shown = self.adv_stack.currentWidget()
+        return next(page for page, frame in self._page_frames.items() if frame is shown)
 
     def open_wizard(self):
         if self._wizard is not None:
@@ -417,7 +481,7 @@ class Main(QMainWindow):
         self.adv_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.adv_btn.setStyleSheet("QToolButton { padding: 6px 12px; } QToolButton::menu-indicator { image: none; }")
         menu = QMenu(self.adv_btn)
-        for w, title in [(self.dashboard, "Connection details"), (self.config_tab, "Settings: phone proxy and speed test"),
+        for w, title in [(self.dashboard, "Connection details"), (self.config_tab, "Settings: proxy and speed test"),
                          (self.setup_tab, "Check and repair"), (self.logs_tab, "Activity")]:
             menu.addAction(title, lambda p=w: self.open_advanced(p))
         menu.addSeparator()
@@ -436,6 +500,13 @@ class Main(QMainWindow):
         d = QFont(); d.setPointSize(13)
         self.home_detail.setFont(d)
         layout.addWidget(self.home_detail)
+
+        # What the proxy hook last saw. Always shown here, so a missed desktop banner hides nothing.
+        self.home_event = QLabel("")
+        self.home_event.setWordWrap(True)
+        self.home_event.setStyleSheet(f"color: {AMBER};")
+        self.home_event.hide()
+        layout.addWidget(self.home_event)
 
         self.home_button = QPushButton("")
         self.home_button.setMinimumHeight(48)
@@ -516,6 +587,10 @@ class Main(QMainWindow):
             " font-weight: bold; border: none; border-radius: 8px; padding: 10px; }"
         )
         self.home_detail.setText(detail)
+        ev = data.get("last_event") or {}
+        ev_text = describe_event(ev) if ev.get("name") in PROBLEM_EVENTS and is_set_up else ""
+        self.home_event.setText(ev_text)
+        self.home_event.setVisible(bool(ev_text))
         self._home_action = action
         self.home_button.setVisible(action != "none")
         self.home_button.setText(button)
@@ -525,8 +600,8 @@ class Main(QMainWindow):
         self.home_ipv6.setVisible(bool(risk))
         if risk:
             self.home_ipv6_text.setText(
-                "Some websites may skip your phone connection. "
-                f"IPv6 is on for {risk.get('connection', 'your phone Wi-Fi')}."
+                "Some websites may skip your proxy. "
+                f"IPv6 is on for {risk.get('connection', 'your proxy Wi-Fi')}."
             )
 
         plan = data.get("plan", {})
@@ -556,7 +631,7 @@ class Main(QMainWindow):
             elif ifn in pool:
                 home_rows.append((ifn, status, "On", "on", int(pool[ifn])))
             elif tun_up and ifn == proxy_under:
-                home_rows.append((ifn, status, "Kept for phone proxy", "fixed", 0))
+                home_rows.append((ifn, status, "Kept for proxy", "fixed", 0))
             else:
                 home_rows.append((ifn, status, "Not used", "fixed", 0))
 
@@ -793,7 +868,7 @@ class Main(QMainWindow):
         lay.addWidget(b, 0, Qt.AlignmentFlag.AlignLeft)
         row.addWidget(box, 3)
 
-        self.phone_box, lay = card("Phone tunnel")
+        self.phone_box, lay = card("Proxy tunnel")
         self.phone_state = QLabel("")
         lay.addWidget(self.phone_state)
         pr = QHBoxLayout()
@@ -844,9 +919,9 @@ class Main(QMainWindow):
             lines.append("No connection is ready to share.")
         if plan.get("tun_up") and plan.get("proxy_ip"):
             via = f" over <b>{friendly_name(under)}</b>" if under else ""
-            lines.append(f"Your phone proxy is at {plan['proxy_ip']}. Traffic to it always goes{via}, so it cannot loop.")
+            lines.append(f"Your proxy is at {plan['proxy_ip']}. Traffic to it always goes{via}, so it cannot loop.")
         elif data.get("proxy_mode") == "off":
-            lines.append("Phone proxy is set to Off.")
+            lines.append("The proxy is set to Off.")
         if off:
             lines.append("Switched off by you: " + ", ".join(f"<b>{friendly_name(n, tun_if)}</b>" for n in sorted(off)) + ".")
         for w in plan.get("warnings", []):
@@ -868,9 +943,9 @@ class Main(QMainWindow):
                 elif n in off:
                     use = "Switched off"
                 elif n == under and plan.get("tun_up"):
-                    use = "Phone proxy link"
+                    use = "Proxy link"
                 elif n == tun_if and not plan.get("tun_up"):
-                    use = "Not used (no phone proxy found)"
+                    use = "Not used (no proxy found)"
                 elif st not in ("UP", "UNKNOWN"):
                     use = "Unplugged"
                 elif not gw_map.get(n) and n != tun_if:
@@ -890,13 +965,13 @@ class Main(QMainWindow):
                         it.setForeground(QColor(GREEN if status == "Connected" else GREY))
                     if c == 5:
                         it.setForeground(QColor(GREEN if use == "Sharing" else GREY))
-                        it.setToolTip({"Phone proxy link": "This Wi-Fi carries the phone proxy, so it is kept out of sharing to avoid a loop.",
+                        it.setToolTip({"Proxy link": "This connection carries the proxy, so it is kept out of sharing to avoid a loop.",
                                        "Switched off": "You switched this off on Home."}.get(use, use))
                     t.setItem(i, c, it)
         finally:
             self._building = False
 
-        # phone tunnel card
+        # proxy tunnel card
         has_t2s = shutil.which("tun2socks") is not None
         self.phone_box.setVisible(has_t2s and data.get("proxy_mode", "auto") != "off")
         svc = data.get("tun2socks", "")
@@ -907,7 +982,7 @@ class Main(QMainWindow):
         # technical text
         tech = [routes_raw.strip(), "", "Plan:"] + [f"  {a}" for a in plan.get("actions", [])]
         if data.get("proxy_route"):
-            tech += ["", f"Route to phone proxy: {data['proxy_route']}"]
+            tech += ["", f"Route to proxy: {data['proxy_route']}"]
         self.routes_text.setPlainText("\n".join(tech))
 
     def refresh_checks(self):
@@ -927,12 +1002,12 @@ class Main(QMainWindow):
                 "rp_filter.all==2": "Network setting for sharing (all)",
                 "rp_filter.default==2": "Network setting for sharing (new adapters)",
                 "fib_multipath_hash_policy==1": "Sharing works per connection",
-                "config valid": "Phone settings are valid",
+                "config valid": "Proxy settings are valid",
                 "metric10 multipath": "The shared route is in place",
                 "metric10 single default": "The main route is in place",
                 "metric10 absent when no uplinks": "No leftover routes",
-                "proxy route avoids tun": "Phone proxy cannot loop",
-                "proxy host route present": "Phone proxy is protected",
+                "proxy route avoids tun": "The proxy cannot loop",
+                "proxy host route present": "The proxy is protected",
             }.get(c["name"], c["name"])
             it = mark_item(bool(c.get("ok")), label if c.get("ok") else _verify_name(c["name"]))
             if c.get("detail"):
@@ -944,15 +1019,15 @@ class Main(QMainWindow):
         layout = QVBoxLayout(self.config_tab)
         layout.setContentsMargins(14, 8, 14, 10)
 
-        box, lay = card("Phone proxy (optional)")
-        intro = QLabel("Leave this on Automatic if you do not use a phone proxy. Smart Routing works without one.")
+        box, lay = card("Proxy (optional)")
+        intro = QLabel("Leave this on Automatic if you do not use a proxy. Smart Routing works without one.")
         intro.setWordWrap(True)
         lay.addWidget(intro)
         g = QGridLayout()
         self.cfg_mode = QComboBox()
-        self.cfg_mode.addItem("Automatic: use a phone proxy if one is running", "auto")
+        self.cfg_mode.addItem("Automatic: use a proxy if one is running", "auto")
         self.cfg_mode.addItem("Manual: use the values below", "manual")
-        self.cfg_mode.addItem("Off: never use a phone proxy", "off")
+        self.cfg_mode.addItem("Off: never use a proxy", "off")
         self.cfg_mode.currentIndexChanged.connect(self._mode_changed)
         self.cfg_proxy_ip = QLineEdit()
         self.cfg_proxy_port = QLineEdit()
@@ -978,13 +1053,36 @@ class Main(QMainWindow):
         lay.addWidget(det, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(box)
 
-        box, lay = card("Phone Wi-Fi names (optional)")
-        lab = QLabel("When your computer joins one of these Wi-Fi networks, the phone tunnel can start by itself. One name per line.")
+        box, lay = card("Proxy networks (optional)")
+        lab = QLabel("Tick the networks where your proxy is. When your computer joins one of them, "
+                     "the proxy tunnel can start by itself. Only tick networks you trust.")
         lab.setWordWrap(True)
         lay.addWidget(lab)
-        self.whitelist_edit = QPlainTextEdit()
-        self.whitelist_edit.setMaximumHeight(90)
-        lay.addWidget(self.whitelist_edit)
+        self.net_list = QListWidget()
+        self.net_list.setMaximumHeight(150)
+        lay.addWidget(self.net_list)
+        net_row = QHBoxLayout()
+        self.scan_btn = QPushButton("Find my proxy")
+        self.scan_btn.setToolTip("Checks the networks you are connected to for a proxy. It ticks the ones that answer.")
+        self.scan_btn.clicked.connect(self.scan_for_proxy)
+        net_row.addWidget(self.scan_btn)
+        refresh = QPushButton("Refresh list")
+        refresh.clicked.connect(lambda: self._fill_networks(set(self._checked_networks())))
+        net_row.addWidget(refresh)
+        net_row.addStretch(1)
+        lay.addLayout(net_row)
+        other_row = QHBoxLayout()
+        self.net_other = QLineEdit()
+        self.net_other.setPlaceholderText("A network that is not in the list (optional)")
+        other_row.addWidget(self.net_other, 1)
+        add = QPushButton("Add")
+        add.clicked.connect(self._add_other_network)
+        other_row.addWidget(add)
+        lay.addLayout(other_row)
+        self.net_note = QLabel("")
+        self.net_note.setWordWrap(True)
+        self.net_note.setStyleSheet(f"color: {GREY};")
+        lay.addWidget(self.net_note)
         layout.addWidget(box)
 
         box, lay = card("Speed test")
@@ -997,6 +1095,26 @@ class Main(QMainWindow):
         reset.clicked.connect(lambda: self.cfg_speed_url.setText(speed_mod.DEFAULT_URL))
         sb.addWidget(reset)
         lay.addLayout(sb)
+        layout.addWidget(box)
+
+        box, lay = card("Alerts and checks")
+        self.cfg_alerts = QCheckBox("Show a desktop alert when my proxy connects or has a problem")
+        lay.addWidget(self.cfg_alerts)
+        alert_row = QHBoxLayout()
+        test_btn = QPushButton("Send a test alert")
+        test_btn.clicked.connect(self.send_test_alert)
+        alert_row.addWidget(test_btn)
+        alert_row.addStretch(1)
+        lay.addLayout(alert_row)
+        self.cfg_health = QCheckBox("Pause a connection that has no internet")
+        lay.addWidget(self.cfg_health)
+        health_note = QLabel("To tell, Smart Routing opens a connection to two public addresses "
+                             f"({', '.join(h for h, _ in health_mod.parse_targets(health_mod.DEFAULT_TARGETS))}) "
+                             "every 15 seconds, over each connection. It sends no data. "
+                             "A paused connection comes back by itself.")
+        health_note.setWordWrap(True)
+        health_note.setStyleSheet(f"color: {GREY};")
+        lay.addWidget(health_note)
         layout.addWidget(box)
 
         layout.addStretch(1)
@@ -1019,7 +1137,7 @@ class Main(QMainWindow):
         self.cfg_note.setText({
             "auto": "Smart Routing finds the proxy by itself when one is running. Nothing to fill in.",
             "manual": "Smart Routing uses exactly these values.",
-            "off": "Phone proxy is ignored. Your other connections are still shared.",
+            "off": "The proxy is ignored. Your other connections are still shared.",
         }[mode])
 
     def load_config_editor(self):
@@ -1036,12 +1154,96 @@ class Main(QMainWindow):
         self.cfg_proxy_type.setText(cfg.proxy_type or "socks5")
         self.cfg_tun.setText(cfg.tun_interface or "tun0")
         self.cfg_speed_url.setText(cfg.speedtest_url)
+        self.cfg_alerts.setChecked(cfg.desktop_alerts != "off")
+        self.cfg_health.setChecked(cfg.health_check != "off")
         self._mode_changed()
-        wl = Path(WHITELIST_FILE)
         try:
-            self.whitelist_edit.setPlainText(wl.read_text(errors="ignore") if wl.exists() else "")
+            ticked = set(load_whitelist(WHITELIST_FILE))
         except OSError:
-            self.whitelist_edit.setPlainText("")
+            ticked = set()
+        self._fill_networks(ticked)
+
+    # ---- proxy networks: pick, do not type ----
+
+    def _fill_networks(self, ticked: set[str]):
+        """Show the networks saved on this computer, connected ones first, with `ticked` ones checked."""
+        saved = networks_mod.saved_networks()
+        known = {n["name"] for n in saved}
+        self.net_list.clear()
+
+        def add(name: str, text: str):
+            item = QListWidgetItem(text)
+            item.setData(Qt.ItemDataRole.UserRole, name)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if name in ticked else Qt.CheckState.Unchecked)
+            self.net_list.addItem(item)
+
+        for n in saved:
+            add(n["name"], f"{n['name']}   ({n['kind']}{', connected now' if n['active'] else ''})")
+        # Names already on the list that this computer does not know are kept, not lost.
+        for name in sorted(ticked - known, key=str.casefold):
+            add(name, f"{name}   (not saved on this computer)")
+        self.net_note.setText("" if saved else
+                              "No saved networks were found. Is NetworkManager running? You can still add a name below.")
+
+    def _checked_networks(self) -> list[str]:
+        out = []
+        for i in range(self.net_list.count()):
+            item = self.net_list.item(i)
+            if item.checkState() == Qt.CheckState.Checked:
+                out.append(item.data(Qt.ItemDataRole.UserRole))
+        return out
+
+    def _tick_network(self, name: str):
+        """Tick `name`, adding it to the list if it is not there."""
+        for i in range(self.net_list.count()):
+            item = self.net_list.item(i)
+            if item.data(Qt.ItemDataRole.UserRole) == name:
+                item.setCheckState(Qt.CheckState.Checked)
+                return
+        self._fill_networks(set(self._checked_networks()) | {name})
+
+    def _add_other_network(self):
+        name = self.net_other.text().strip()
+        if not name:
+            return
+        self._tick_network(name)
+        self.net_other.clear()
+
+    def scan_for_proxy(self):
+        """Look for a proxy on the networks you are connected to. Nothing is switched on."""
+        try:
+            port = int(self.cfg_proxy_port.text().strip() or 1080)
+        except ValueError:
+            port = 1080
+        ports = [port] if port == 1080 else [port, 1080]
+        self.scan_btn.setEnabled(False)
+        self.net_note.setText("Looking for a proxy on your networks...")
+        self._scan = ProxyScanWorker(ports, self)
+        self._scan.done.connect(self._on_scan_done)
+        self._scan.start()
+
+    def _on_scan_done(self, found: list):
+        self.scan_btn.setEnabled(True)
+        if not found:
+            self.net_note.setText("")
+            self.info("No proxy answered on the networks you are connected to. "
+                      "Check that the proxy is running, then try again.")
+            return
+        self._fill_networks(set(self._checked_networks()) | {f["name"] for f in found})
+        lines = [f"{f['name']}: a proxy answered at {f['address']}, port {f['port']}." for f in found]
+        self.net_note.setText("")
+        self.info("\n".join(lines) + "\n\nIt is ticked. Press Save to keep it. "
+                  "Only keep networks you trust: the tunnel sends all your traffic through the proxy.")
+
+    def send_test_alert(self):
+        """Runs as you, in your own session, so no password is needed."""
+        try:
+            res = notify_mod.send_test()
+        except Exception as e:  # an alert problem must never crash the app
+            self.err(f"The test alert could not be sent: {e}")
+            return
+        self.info(describe_alert_result(res))
 
     def detect_proxy_now(self):
         try:
@@ -1049,13 +1251,14 @@ class Main(QMainWindow):
         except Exception:
             found = None
         if not found:
-            self.info("No phone proxy is running right now. That is fine. Smart Routing works without one.")
+            self.info("No proxy is running right now. That is fine. Smart Routing works without one.")
             return
-        self.cfg_proxy_ip.setText(found.proxy_ip)
-        self.cfg_proxy_port.setText(found.proxy_port or "1080")
-        self.cfg_proxy_type.setText(found.proxy_type or "socks5")
-        self.cfg_tun.setText(found.tun_interface or "tun0")
-        self.info(f"Found a phone proxy at {found.proxy_ip}:{found.proxy_port}. "
+        # detect_proxy() returns a dict: ip, port, type, tun_interface.
+        self.cfg_proxy_ip.setText(found["ip"])
+        self.cfg_proxy_port.setText(found.get("port") or "1080")
+        self.cfg_proxy_type.setText(found.get("type") or "socks5")
+        self.cfg_tun.setText(found.get("tun_interface") or "tun0")
+        self.info(f"Found a proxy at {found['ip']}:{found.get('port', '1080')}. "
                   "Press Save to keep these values, and choose Manual to use them as written.")
 
     def save_config_editor(self):
@@ -1070,15 +1273,15 @@ class Main(QMainWindow):
         cfg.proxy_type = self.cfg_proxy_type.text().strip() or "socks5"
         cfg.tun_interface = self.cfg_tun.text().strip() or "tun0"
         cfg.speedtest_url = self.cfg_speed_url.text().strip() or speed_mod.DEFAULT_URL
+        cfg.desktop_alerts = "on" if self.cfg_alerts.isChecked() else "off"
+        cfg.health_check = "on" if self.cfg_health.isChecked() else "off"
         problems = cfg.validate()
         if problems:
             self.err("Not saved. Please fix this:\n\n" + "\n".join(problems))
             return
         try:
             cfg.save(CONFIG_FILE)
-            wl = Path(WHITELIST_FILE)
-            wl.parent.mkdir(parents=True, exist_ok=True)
-            wl.write_text(self.whitelist_edit.toPlainText())
+            save_whitelist(self._checked_networks(), WHITELIST_FILE)
         except OSError as e:
             self.err(f"Could not save: {e}\n\nIf the file belongs to root, run: sudo chown $USER {CONFIG_FILE}")
             return
@@ -1140,13 +1343,13 @@ class Main(QMainWindow):
             if d.get("ok"):
                 rows.append((True, f"{d['name']} is installed"))
             elif d.get("optional"):
-                rows.append((None, f"{d['name']} is not installed (optional: only for a phone proxy or the IPv6 fix)"))
+                rows.append((None, f"{d['name']} is not installed (optional: only for a proxy or the IPv6 fix)"))
             else:
                 rows.append((False, f"{d['name']} is missing"))
         for f in res.get("files", []):
             rows.append((True, f"Installed: {f['path']}") if f.get("exists") else (False, f"Not installed yet: {f['path']}"))
         for e in res.get("config_errors", []):
-            rows.append((False, f"Phone settings: {e}"))
+            rows.append((False, f"Proxy settings: {e}"))
         rows.sort(key=lambda r: {False: 0, None: 1, True: 2}[r[0]])  # problems first
         t = self.system_table
         t.setRowCount(len(rows))
@@ -1346,7 +1549,7 @@ class Main(QMainWindow):
 
     def service_action(self, action):
         rc, out, err = pkexec(cli_args("service", action))
-        self._show_cmd_result(f"Phone tunnel {action}", rc, out, err)
+        self._show_cmd_result(f"Proxy tunnel {action}", rc, out, err)
         self.refresh_dashboard()
 
     def info(self, msg):

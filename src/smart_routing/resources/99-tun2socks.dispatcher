@@ -5,29 +5,66 @@ INTERFACE=$1
 ACTION=$2
 
 # User and Port Configuration
-TARGET_USER="umar"
+# Filled in by Setup with the person who uses the app.
+TARGET_USER="@USER@"
 PROXY_PORT=1080  # Change this if Easy Proxy uses a different port (e.g., 8080 or 8081)
 
 # Paths (Must be absolute since this runs as root)
-WHITELIST="/home/$TARGET_USER/.config/tun2socks/whitelist.txt"
-CONFIG_FILE="/home/$TARGET_USER/.config/tun2socks/config.env"
+WHITELIST="@USER_HOME@/.config/tun2socks/whitelist.txt"
 LOG_TAG="tun2socks-automator"
 
-# Helper function to send desktop notifications from root to your user session
+# Helper function to send desktop notifications from root to your user session.
+# A banner is a bonus, never the only signal. If it cannot be shown, say why in
+# the log instead of hiding it.
 notify_user() {
     local title="$1"
     local message="$2"
     local urgency="${3:-normal}"
     local icon="${4:-dialog-warning}"
 
+    # Smart Routing's own alert service shows these banners from inside your
+    # session. Only send one here when that service is not set up.
+    if systemctl --global is-enabled smart-routing-notify.path >/dev/null 2>&1; then
+        return 0
+    fi
+
     local user_id
     user_id=$(id -u "$TARGET_USER" 2>/dev/null)
-
-    if [ -n "$user_id" ]; then
-        sudo -u "$TARGET_USER" \
-            DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$user_id/bus" \
-            notify-send -u "$urgency" -i "$icon" -a "tun2socks" "$title" "$message" 2>/dev/null
+    if [ -z "$user_id" ]; then
+        logger -t $LOG_TAG "Banner not shown: user '$TARGET_USER' does not exist."
+        return 0
     fi
+    if [ ! -S "/run/user/$user_id/bus" ]; then
+        logger -t $LOG_TAG "Banner not shown: '$TARGET_USER' has no desktop session open."
+        return 0
+    fi
+    if ! command -v notify-send >/dev/null 2>&1; then
+        logger -t $LOG_TAG "Banner not shown: notify-send is not installed (package libnotify)."
+        return 0
+    fi
+
+    local runner
+    if command -v runuser >/dev/null 2>&1; then
+        runner=(runuser -u "$TARGET_USER" --)
+    else
+        runner=(sudo -u "$TARGET_USER")
+    fi
+    if ! "${runner[@]}" env DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$user_id/bus" \
+            notify-send -u "$urgency" -i "$icon" -a "tun2socks" "$title" "$message" 2>/dev/null; then
+        logger -t $LOG_TAG "Banner not shown: the desktop did not accept it."
+    fi
+}
+
+# Remember what happened, so the app can show it even if no banner is seen.
+record_event() {
+    if [ -x /usr/local/bin/smart-routing ]; then
+        /usr/local/bin/smart-routing event "$1" "${2:-}" >/dev/null 2>&1 || true
+    fi
+}
+
+# Is something listening on host:port? Uses bash itself, so no extra program is needed.
+port_open() {
+    timeout 2 bash -c ': < "/dev/tcp/$1/$2"' _ "$1" "$2" 2>/dev/null
 }
 
 # Exit if the whitelist doesn't exist
@@ -43,16 +80,23 @@ if grep -Fxq "$CONNECTION_ID" "$WHITELIST"; then
 
         # Grab the default gateway IP
         GATEWAY_IP=$(ip route show default dev "$INTERFACE" | awk '/default/ {print $3}' | head -n 1)
+        # Only a plain IPv4 address may go any further.
+        if ! [[ "$GATEWAY_IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+            GATEWAY_IP=""
+        fi
 
         if [ -n "$GATEWAY_IP" ]; then
             logger -t $LOG_TAG "Found Gateway IP: $GATEWAY_IP. Probing port $PROXY_PORT..."
 
             # Port Probe Check (Wait max 2 seconds for Easy Proxy to respond)
-            if nc -z -w 2 "$GATEWAY_IP" "$PROXY_PORT" 2>/dev/null; then
+            if port_open "$GATEWAY_IP" "$PROXY_PORT"; then
                 logger -t $LOG_TAG "Easy Proxy detected at $GATEWAY_IP:$PROXY_PORT. Starting tun2socks..."
 
-                # Update the config file
-                sed -i "s/^PROXY_IP=.*/PROXY_IP=\"$GATEWAY_IP\"/" "$CONFIG_FILE"
+                # Tell the tunnel service where the phone is. This goes in a root-owned file
+                # under /run. Root never writes into your home folder.
+                if ! /usr/local/bin/smart-routing phone-address "$GATEWAY_IP" >/dev/null 2>&1; then
+                    logger -t $LOG_TAG "Could not record the proxy address $GATEWAY_IP."
+                fi
 
                 # Start the service
                 systemctl start tun2socks.service
@@ -61,8 +105,9 @@ if grep -Fxq "$CONNECTION_ID" "$WHITELIST"; then
                 # Recompute multipath routes after proxy comes up
                 /usr/local/bin/smart-multipath.sh || true
 
+                record_event proxy-connected "Easy Proxy at $GATEWAY_IP"
                 # Optional: Send a success notification
-                notify_user "Proxy Activated" "Connected to Easy Proxy via $GATEWAY_IP" "low" "network-vpn"
+                notify_user "Proxy Activated" "Connected to the proxy via $GATEWAY_IP" "low" "network-vpn"
             else
                 logger -t $LOG_TAG "Easy Proxy NOT found on $GATEWAY_IP:$PROXY_PORT. Keeping proxy OFF."
 
@@ -70,17 +115,21 @@ if grep -Fxq "$CONNECTION_ID" "$WHITELIST"; then
                 systemctl stop tun2socks.service
                 /usr/local/bin/smart-multipath.sh || true
 
+                record_event proxy-not-found "Nothing answered on $GATEWAY_IP port $PROXY_PORT"
                 # Send warning notification to turn on Easy Proxy
-                notify_user "Easy Proxy Not Running" "Whitelisted Wi-Fi connected, but Easy Proxy was not detected on your phone. Please start the app." "critical" "dialog-warning"
+                notify_user "Proxy Not Running" "You joined the proxy's network, but the proxy did not answer. Please check that it is running." "critical" "dialog-warning"
             fi
         else
             logger -t $LOG_TAG "Error: Could not detect gateway IP."
+            record_event proxy-no-gateway "No gateway on $INTERFACE"
+            notify_user "Proxy Not Started" "You joined the proxy's network, but its address could not be found." "normal" "dialog-warning"
         fi
     fi
 
     if [ "$ACTION" = "down" ] || [ "$ACTION" = "pre-down" ]; then
         logger -t $LOG_TAG "Whitelisted network '$CONNECTION_ID' disconnecting. Stopping service."
         systemctl stop tun2socks.service
+        record_event proxy-disconnected "$CONNECTION_ID"
         /usr/local/bin/smart-multipath.sh || true
     fi
 fi
