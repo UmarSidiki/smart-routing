@@ -6,7 +6,7 @@ pkgdesc="Use several internet connections at once on Linux (Wi-Fi, Ethernet, a p
 arch=('any')
 url="https://github.com/UmarSidiki/smart-routing"
 license=('MIT')
-depends=('python' 'python-pyqt6' 'polkit' 'iproute2' 'systemd' 'networkmanager')
+depends=('python' 'python-pyqt6' 'polkit' 'iproute2' 'systemd' 'networkmanager' 'hicolor-icon-theme')
 makedepends=('git' 'python-build' 'python-installer' 'python-wheel' 'python-setuptools')
 optdepends=('tun2socks: use a proxy (for example a phone) as one more connection'
             'iw: show Wi-Fi network names'
