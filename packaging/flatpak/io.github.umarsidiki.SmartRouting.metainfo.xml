@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.umarsidiki.SmartRouting</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Smart Routing</name>
+  <developer id="io.github.umarsidiki">
+    <name>UmarSidiki</name>
+  </developer>
+  <summary>Use all your internet connections at once</summary>
+  <description>
+    <p>
+      Smart Routing lets one Linux computer use several internet connections at the same time:
+      Ethernet, Wi-Fi, a phone plugged in by USB, or a proxy. New downloads and web pages are
+      spread across them, so you get more total speed, and if one connection drops the others
+      keep going.
+    </p>
+    <p>
+      It tells you in plain words whether it is working, pauses a connection that has no
+      internet, and explains every setting. A proxy is optional.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.umarsidiki.SmartRouting.desktop</launchable>
+  <url type="homepage">https://github.com/UmarSidiki/smart-routing</url>
+  <url type="bugtracker">https://github.com/UmarSidiki/smart-routing/issues</url>
+  <categories>
+    <category>Network</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.2.0" date="2026-11-24"/>
+  </releases>
+</component>
