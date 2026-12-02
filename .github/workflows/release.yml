@@ -1,0 +1,84 @@
+name: Linux packages
+
+# Builds .deb, .rpm, Arch .pkg.tar.zst, AppImage and .tar.gz for x86_64 and aarch64.
+# A tag like v0.4.0 also publishes them as a GitHub release; a manual run only keeps them as
+# workflow artifacts.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NFPM_VERSION: "2.43.0"
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: x86_64
+            nfpm_arch: x86_64
+          - runner: ubuntu-22.04-arm
+            arch: aarch64
+            nfpm_arch: arm64
+    # The oldest supported Ubuntu, so the programs run on any distro with glibc 2.35 or newer.
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: package-${{ matrix.arch }}
+      - name: Install nfpm and appimagetool
+        run: |
+          mkdir -p "$HOME/tools"
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_${{ matrix.nfpm_arch }}.tar.gz" \
+            | tar -xz -C "$HOME/tools" nfpm
+          curl -fsSL -o "$HOME/tools/appimagetool" \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.arch }}.AppImage"
+          chmod +x "$HOME/tools/appimagetool"
+          echo "$HOME/tools" >> "$GITHUB_PATH"
+      - name: Build the packages
+        env:
+          # The runner has no FUSE; appimagetool unpacks itself instead.
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then export VERSION="${GITHUB_REF_NAME#v}"; fi
+          ./scripts/package-linux.sh
+          rm dist/SHA256SUMS
+      - name: Check the .deb installs its files
+        if: matrix.arch == 'x86_64'
+        run: |
+          dpkg-deb --contents dist/*.deb | tee /dev/stderr | grep -q './usr/bin/smart-routing-gui'
+          dpkg-deb --contents dist/*.deb | grep -q './usr/lib/systemd/system/smart-routing.service'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: cd dist && sha256sum -- * > SHA256SUMS
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" --title "Smart Routing ${GITHUB_REF_NAME#v}" --generate-notes \
+            || gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber

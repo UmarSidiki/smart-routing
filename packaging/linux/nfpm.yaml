@@ -1,0 +1,63 @@
+# Packages for Linux, built by scripts/package-linux.sh (nfpm reads ARCH, VERSION and STAGE).
+name: smart-routing
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+section: net
+priority: optional
+maintainer: Smart Routing <https://github.com/UmarSidiki/smart-routing>
+description: |
+  Use all your internet connections at once.
+  A background service shares traffic across Wi-Fi, Ethernet and USB phones,
+  with a window to see and change it.
+vendor: Smart Routing
+homepage: https://github.com/UmarSidiki/smart-routing
+license: MIT
+
+contents:
+  - src: ${STAGE}/sr
+    dst: /usr/bin/sr
+    file_info: { mode: 0755 }
+  - src: ${STAGE}/smart-routing-gui
+    dst: /usr/bin/smart-routing-gui
+    file_info: { mode: 0755 }
+  - src: packaging/linux/smart-routing.service
+    dst: /usr/lib/systemd/system/smart-routing.service
+    file_info: { mode: 0644 }
+  - src: packaging/linux/smart-routing.desktop
+    dst: /usr/share/applications/smart-routing.desktop
+    file_info: { mode: 0644 }
+  - src: rust/crates/sr-gui/assets/logo.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/smart-routing.svg
+    file_info: { mode: 0644 }
+  - src: rust/crates/sr-gui/assets/logo.png
+    dst: /usr/share/icons/hicolor/256x256/apps/smart-routing.png
+    file_info: { mode: 0644 }
+  - src: LICENSE
+    dst: /usr/share/doc/smart-routing/LICENSE
+    file_info: { mode: 0644 }
+  - src: THIRD-PARTY-NOTICES.md
+    dst: /usr/share/doc/smart-routing/THIRD-PARTY-NOTICES.md
+    file_info: { mode: 0644 }
+  - dst: /etc/smart-routing
+    type: dir
+    file_info: { mode: 0755 }
+
+scripts:
+  postinstall: packaging/linux/postinstall.sh
+  preremove: packaging/linux/preremove.sh
+  postremove: packaging/linux/postremove.sh
+
+overrides:
+  deb:
+    depends: [iproute2]
+    recommends: [libgl1, libxkbcommon0]
+  rpm:
+    depends: [iproute]
+  archlinux:
+    depends: [iproute2]
+
+archlinux:
+  packager: Smart Routing <https://github.com/UmarSidiki/smart-routing>
+  scripts:
+    postupgrade: packaging/linux/postinstall.sh

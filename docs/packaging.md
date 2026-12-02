@@ -1,6 +1,6 @@
 # Packaging
 
-Today the only supported install is building from source (see [Installation](installation.md)). This page records what a package must do, so one can be added without guessing.
+`./scripts/package-linux.sh` builds `.deb`, `.rpm`, Arch `.pkg.tar.zst` (with [nfpm](https://nfpm.goreleaser.com)), an AppImage (with [appimagetool](https://github.com/AppImage/appimagetool)) and a `.tar.gz` into `dist/`. The files it ships are in `packaging/linux/`; a test keeps the unit and desktop entry identical to what `sr install` writes. The **Linux packages** workflow runs it on Ubuntu 22.04 for x86_64 and aarch64 (glibc 2.35 or newer) and, for a `v*` tag, publishes a GitHub release with SHA-256 checksums. This page records what a package must do.
 
 ## What a package contains
 
@@ -25,9 +25,10 @@ themselves and let the distro enable the unit. The unit's sandbox expects
 | Target | State |
 |---|---|
 | Source build | works, `./scripts/install.sh` |
-| Arch / CachyOS (AUR) | not published; a `PKGBUILD` that runs `cargo build --release --locked` is the plan |
-| Debian / Ubuntu (`.deb`) | not started; `cargo-deb` is the likely route |
-| Fedora / openSUSE (`.rpm`) | not started; `cargo-generate-rpm` is the likely route |
+| Arch / CachyOS | `.pkg.tar.zst` on each release (`sudo pacman -U`); not on the AUR yet |
+| Debian / Ubuntu (`.deb`) | on each release (`sudo apt install ./smart-routing_*.deb`) |
+| Fedora / openSUSE (`.rpm`) | on each release (`sudo dnf install ./smart-routing-*.rpm`) |
+| AppImage | on each release; opens the window, `sudo ./Smart_Routing-*.AppImage sr install` adds the service |
 | Flatpak | not planned for the routing service: a sandbox cannot change host routes. It could package the window and proxy only |
 | macOS | build from source; no signed app yet |
 | Windows | build from source; no installer yet |
@@ -36,5 +37,4 @@ themselves and let the distro enable the unit. The unit's sandbox expects
 
 1. `./scripts/test.sh` is green.
 2. Changelog "Unreleased" is renamed to the version and date.
-3. `cargo build --release --locked` on each platform; publish the binaries with SHA-256 checksums.
-4. Update the distro packages above.
+3. Push a tag `vX.Y.Z`; the **Linux packages** workflow builds every package and publishes the release with checksums.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Linux packages: `scripts/package-linux.sh` and a release workflow build `.deb`, `.rpm`, Arch `.pkg.tar.zst`, AppImage and `.tar.gz` for x86_64 and aarch64; a `v*` tag publishes them. The packages install to `/usr/bin` and enable the service.
+- `./scripts/install.sh` also removes the menu entry an older version left in `~/.local/share/applications`. It hid the system entry and pointed at the removed `~/.local/bin/smart-routing-gui`, so opening the app failed with "Could not find the program".
 - Switching between Off, Route mode and VPN mode takes effect in well under a second: the service acts as soon as the setting is saved instead of at its next 5-second round, reports the new mode before re-checking links, and the window shows the choice at once instead of jumping back until the next update. The test lab checks both directions within 2 s.
 - The speed test draws a live graph: each connection's speed as it is measured and all of them together, in each connection's colour, with the current speed in large numbers.
 - Smart Routing has a logo: in the sidebar, as the window icon and, after `sr install`, in the desktop menu.

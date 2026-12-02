@@ -64,4 +64,14 @@ mod tests {
         assert!(d.contains("Icon=smart-routing\n"));
         assert!(ICON_SVG.starts_with("<svg"));
     }
+
+    /// The .deb/.rpm/AppImage ship copies of these files; they must not drift from `sr install`.
+    #[test]
+    fn packaged_files_match_what_install_writes() {
+        let unit = include_str!("../../../../packaging/linux/smart-routing.service");
+        assert_eq!(unit, systemd_unit(Path::new("/usr/bin")));
+        let desktop = include_str!("../../../../packaging/linux/smart-routing.desktop");
+        let expected = desktop_entry(Path::new("/usr/bin")).replace("Exec=/usr/bin/", "Exec=");
+        assert_eq!(desktop, expected);
+    }
 }

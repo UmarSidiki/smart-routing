@@ -20,6 +20,16 @@ if [[ "$(uname -s)" == Linux ]]; then
             echo "Removed the older copy $old (the new one is in /usr/local/bin)."
         fi
     done
+    # An older version also wrote a menu entry of its own. It hides the system one and points at
+    # the copy just removed ("Could not find the program ~/.local/bin/smart-routing-gui").
+    APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+    for entry in "$APPS"/smart-routing*.desktop; do
+        if [[ -f "$entry" ]] && grep -q "^Exec=$BIN/" "$entry"; then
+            rm -f "$entry"
+            echo "Removed the older menu entry $entry."
+        fi
+    done
+    command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" 2>/dev/null || true
     echo "Done. Open Smart Routing from your menu, or run smart-routing-gui."
 else
     mkdir -p "$BIN"

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Smart Routing
+Comment=Combine several internet connections
+Exec=smart-routing-gui
+Icon=smart-routing
+Categories=Network;
+Terminal=false

@@ -54,7 +54,7 @@ cd smart-routing
 ./scripts/install.sh        # builds, then on Linux runs `sudo sr install` (program + background service)
 ```
 
-Packages for AUR, `.deb`, `.rpm` and Flatpak are not available yet; see [Packaging](docs/packaging.md). More detail, update and removal are in [Installation](docs/installation.md).
+Ready-made `.deb`, `.rpm`, Arch package, AppImage and `.tar.gz` for x86_64 and aarch64 are on the [Releases](https://github.com/UmarSidiki/smart-routing/releases) page; the packages start the background service when installed. The AppImage opens the window; `sudo ./Smart_Routing-*.AppImage sr install` adds the service. See [Packaging](docs/packaging.md). More detail, update and removal are in [Installation](docs/installation.md).
 
 ## First use
 

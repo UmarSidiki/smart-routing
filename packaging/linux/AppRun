@@ -1,0 +1,9 @@
+#!/bin/sh
+# Opens the window. `Smart_Routing.AppImage sr <command>` runs the command-line tool instead,
+# e.g. `sudo ./Smart_Routing-x86_64.AppImage sr install` installs the background service.
+HERE="$(dirname "$(readlink -f "$0")")"
+if [ "$1" = "sr" ]; then
+    shift
+    exec "$HERE/usr/bin/sr" "$@"
+fi
+exec "$HERE/usr/bin/smart-routing-gui" "$@"
