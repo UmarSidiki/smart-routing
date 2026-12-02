@@ -42,11 +42,15 @@ pub struct Model {
     pub snapshot: Option<Snapshot>,
     pub feed: Feed,
     pub speed: Shared<Report>,
+    pub speed_live: crate::jobs::Live,
     pub health: Shared<Health>,
     pub fix: Shared<String>,
     pub phones: Shared<Vec<sr_proxy::discover::Found>>,
     pub ctx: egui::Context,
     history: HashMap<String, Series>,
+    /// A mode just chosen, shown until the service reports it (or for a few seconds at most), so
+    /// the switch never jumps back while the service catches up.
+    pending_mode: Option<(sr_config::SharingMode, std::time::Instant)>,
 }
 
 impl Model {
@@ -68,17 +72,48 @@ impl Model {
             snapshot: None,
             feed: Feed::default(),
             speed: Shared::default(),
+            speed_live: crate::jobs::Live::default(),
             health: Shared::default(),
             fix: Shared::default(),
             phones: Shared::default(),
             ctx,
             history: HashMap::new(),
+            pending_mode: None,
         };
         if demo {
             model.seed_demo_history();
             model.seed_demo_health();
+            model.seed_demo_speed();
         }
         model
+    }
+
+    /// A finished speed test, so screenshots of the page show its graph.
+    fn seed_demo_speed(&mut self) {
+        let wave = |base: f32, wobble: f32, phase: f32| -> Vec<f32> {
+            (0..24)
+                .map(|i| {
+                    let t = i as f32;
+                    let ramp = (t / 3.0).min(1.0);
+                    base * ramp + wobble * (t * 0.9 + phase).sin()
+                })
+                .collect()
+        };
+        let report = Report {
+            per_link: vec![
+                ("wlan0".into(), Ok(43.0)),
+                ("eno1".into(), Ok(17.0)),
+                ("usb0".into(), Ok(7.0)),
+            ],
+            combined: Ok(64.0),
+            samples: vec![
+                wave(43.0, 2.5, 0.0),
+                wave(17.0, 1.2, 1.0),
+                wave(7.0, 0.8, 2.0),
+                wave(64.0, 3.5, 0.5),
+            ],
+        };
+        *self.speed.lock().unwrap_or_else(|e| e.into_inner()) = crate::jobs::Job::Done(report);
     }
 
     fn seed_demo_health(&mut self) {
@@ -120,7 +155,7 @@ impl Model {
         checks.push(sr_diag::Check {
             name: "Phone proxy",
             level: sr_diag::Level::Warn,
-            detail: "Pixel 8 proxy is not answering; it is resting and will be retried.".into(),
+            detail: "Phone proxy is not answering; it is resting and will be retried.".into(),
             fix: "Check that the proxy app is running on the phone, then restart the service."
                 .into(),
             action: Some(sr_diag::Fix::RestartService),
@@ -137,8 +172,8 @@ impl Model {
         let links = [
             ("wlan0", 43.2f32, 0.17f32),
             ("eno1", 16.8, 0.20),
-            ("enp5s0f3u1i1", 6.6, 0.18),
-            ("Pixel 8 proxy", 2.9, 0.25),
+            ("usb0", 6.6, 0.18),
+            ("Phone proxy", 2.9, 0.25),
         ];
         let mut total = Series::default();
         for (name, base, up_factor) in links {
@@ -161,6 +196,12 @@ impl Model {
     /// Take in whatever the engine thread produced since the last frame.
     pub fn refresh(&mut self) {
         for snap in self.backend.poll() {
+            if self
+                .pending_mode
+                .is_some_and(|(mode, _)| snap.service && snap.mode == mode)
+            {
+                self.pending_mode = None;
+            }
             if !self.demo {
                 let (mut down, mut up) = (0.0, 0.0);
                 for s in snap.stats.iter().filter(|s| s.present) {
@@ -196,6 +237,11 @@ impl Model {
 
     /// The sharing mode now: what the service reports, else the config.
     pub fn mode(&self) -> sr_config::SharingMode {
+        if let Some((mode, at)) = self.pending_mode {
+            if at.elapsed() < std::time::Duration::from_secs(8) {
+                return mode;
+            }
+        }
         self.snapshot
             .as_ref()
             .filter(|s| s.service)
@@ -207,6 +253,9 @@ impl Model {
         match self.backend.set_mode(mode) {
             Ok(saved) => {
                 self.store.config.mode = mode;
+                if saved {
+                    self.pending_mode = Some((mode, std::time::Instant::now()));
+                }
                 if !saved {
                     self.store.save();
                 }

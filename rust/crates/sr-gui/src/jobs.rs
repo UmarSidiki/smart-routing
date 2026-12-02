@@ -21,6 +21,9 @@ pub enum Job<T> {
 
 pub type Shared<T> = Arc<Mutex<Job<T>>>;
 
+/// The speed test's live samples in Mbit/s, one list per phase (each link, then all together).
+pub type Live = Arc<Mutex<Vec<Vec<f32>>>>;
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -33,7 +36,7 @@ pub fn is_running<T>(j: &Shared<T>) -> bool {
     matches!(*lock(j), Job::Running(_))
 }
 
-pub fn start_speedtest(ctx: egui::Context, job: &Shared<Report>, names: Vec<String>) {
+pub fn start_speedtest(ctx: egui::Context, job: &Shared<Report>, live: &Live, names: Vec<String>) {
     if is_running(job) {
         return;
     }
@@ -45,7 +48,9 @@ pub fn start_speedtest(ctx: egui::Context, job: &Shared<Report>, names: Vec<Stri
         return;
     }
     *lock(job) = Job::Running("starting".into());
+    *lock(live) = vec![Vec::new(); names.len() + 1];
     let job = Arc::clone(job);
+    let live = Arc::clone(live);
     thread::spawn(move || {
         let result = HttpFetcher::new(&names.iter().cloned().map(Some).collect::<Vec<_>>())
             .map_err(|e| e.to_string())
@@ -60,6 +65,12 @@ pub fn start_speedtest(ctx: egui::Context, job: &Shared<Report>, names: Vec<Stri
                     speedtest::DEFAULT_URL,
                     Duration::from_secs(6),
                     &phase,
+                    &|phase, mbit| {
+                        if let Some(list) = lock(&live).get_mut(phase) {
+                            list.push(mbit);
+                        }
+                        ctx.request_repaint();
+                    },
                 )
             });
         *lock(&job) = match result {

@@ -43,6 +43,8 @@ pub struct Control {
     scheduler: Arc<Mutex<Scheduler>>,
     pinned: Arc<Pinned>,
     upstreams: UpstreamTable,
+    /// Tells the service loop a setting changed, so it acts now instead of at its next timer.
+    wake: Mutex<std::sync::mpsc::Sender<crate::service::Wake>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -64,7 +66,7 @@ pub fn may_change(uid: u32, users: &Path) -> bool {
 }
 
 impl Control {
-    pub fn new(engine: &Engine) -> Self {
+    pub fn new(engine: &Engine, wake: std::sync::mpsc::Sender<crate::service::Wake>) -> Self {
         Self {
             snapshot: Arc::new(Mutex::new(None)),
             config_path: PathBuf::from(sr_config::SYSTEM_PATH),
@@ -73,6 +75,7 @@ impl Control {
             scheduler: Arc::clone(&engine.scheduler),
             pinned: Arc::clone(&engine.pinned),
             upstreams: Arc::clone(&engine.upstreams),
+            wake: Mutex::new(wake),
         }
     }
 
@@ -149,7 +152,10 @@ impl Control {
 
     fn save(&self, config: &Config) -> Response {
         match config.save(&self.config_path) {
-            Ok(()) => Response::with_config(ConfigView::redacted(config)),
+            Ok(()) => {
+                let _ = lock(&self.wake).send(crate::service::Wake::Settings);
+                Response::with_config(ConfigView::redacted(config))
+            }
             Err(e) => Response::fail(format!("cannot save {}: {e}", self.config_path.display())),
         }
     }

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Switching between Off, Route mode and VPN mode takes effect in well under a second: the service acts as soon as the setting is saved instead of at its next 5-second round, reports the new mode before re-checking links, and the window shows the choice at once instead of jumping back until the next update. The test lab checks both directions within 2 s.
+- The speed test draws a live graph: each connection's speed as it is measured and all of them together, in each connection's colour, with the current speed in large numbers.
+- Smart Routing has a logo: in the sidebar, as the window icon and, after `sr install`, in the desktop menu.
+- Demo data, examples and tests use generic names (My phone, usb0) instead of one particular phone and computer.
 - The window is drawn about 14 % smaller and the same size in light and dark mode (dark mode looked oversized). Ctrl+plus and Ctrl+minus still zoom.
 - Ping in VPN mode goes out a real link and is answered only when the internet answers; before, it was answered on this computer and always looked fine.
 - Game mode ignores DNS, NTP, QUIC and mDNS, so browsing no longer pins an app to one link as if it were a game.

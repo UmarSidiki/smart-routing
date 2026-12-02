@@ -341,7 +341,7 @@ mod tests {
                     "DEVTYPE=usb_interface\n",
                     Some("cdc_ether"),
                     Some("/sys/devices/pci0/usb1/1-1/1-1:1.0"),
-                    Some("Pixel 8"),
+                    Some("My phone"),
                     false,
                 ),
                 "enx0011" => Sysfs::parse(
@@ -359,7 +359,7 @@ mod tests {
             },
         );
         assert!(got[0].phone && got[0].candidate, "tether driver wins");
-        assert_eq!(got[0].product.as_deref(), Some("Pixel 8"));
+        assert_eq!(got[0].product.as_deref(), Some("My phone"));
         assert!(!got[1].phone, "a USB Ethernet dongle is not a phone");
         assert!(got[1].candidate);
         assert!(got[2].wireless && !got[2].phone);

@@ -282,6 +282,14 @@ fn fill_under(painter: &egui::Painter, pts: &[egui::Pos2], bottom: f32, color: C
 /// Line chart on one scale, newest on the right: soft grid, filled first line,
 /// a readout under the pointer and a legend (always shown for two or more lines).
 pub fn chart(ui: &mut Ui, height: f32, lines: &[Line<'_>]) {
+    chart_slots(ui, height, lines, 0);
+}
+
+/// `chart` with room for `slots` values across, so lines grow from the left as values arrive
+/// (0: as many as the longest line).
+pub fn chart_slots(ui: &mut Ui, height: f32, lines: &[Line<'_>], slots: usize) {
+    let longest = lines.iter().map(|l| l.values.len()).max().unwrap_or(0);
+    let slots = slots.max(longest);
     let width = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
     let painter = ui.painter_at(rect);
@@ -314,7 +322,7 @@ pub fn chart(ui: &mut Ui, height: f32, lines: &[Line<'_>]) {
             .values
             .iter()
             .enumerate()
-            .map(|(i, v)| point(i, line.values.len(), *v))
+            .map(|(i, v)| point(i, slots, *v))
             .collect();
         if n == 0 {
             fill_under(&painter, &pts, plot.bottom(), line.color);
@@ -328,8 +336,8 @@ pub fn chart(ui: &mut Ui, height: f32, lines: &[Line<'_>]) {
         egui::FontId::proportional(11.0),
         theme::muted(),
     );
-    if let (Some(pos), Some(first)) = (resp.hover_pos(), lines.first()) {
-        let n = first.values.len();
+    if let Some(pos) = resp.hover_pos() {
+        let n = slots;
         if n >= 2 {
             let i = (((pos.x - plot.left()) / plot.width()) * (n - 1) as f32)
                 .round()

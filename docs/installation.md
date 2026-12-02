@@ -30,6 +30,7 @@ cd smart-routing
 | `/etc/smart-routing/config.toml` | default settings, mode 0600 (never overwritten if it exists) |
 | `/etc/smart-routing/users` | the uid that ran `sr install` (from `SUDO_UID`/`PKEXEC_UID`), allowed to change settings through the control socket |
 | `/usr/share/applications/smart-routing.desktop` | the menu entry |
+| `/usr/share/icons/hicolor/scalable/apps/smart-routing.svg` | the logo |
 
 `sr install` also writes `/run/smart-routing/control.sock` at run time and `/var/lib/smart-routing/usage.json` for allowances.
 

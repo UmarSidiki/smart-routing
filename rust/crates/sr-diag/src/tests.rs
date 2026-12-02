@@ -78,15 +78,15 @@ fn reports_hide_network_names_serials_and_the_home_path() {
     f.secrets = vec![
         "Home-5G".into(),
         "ABC123".into(),
-        "/home/umar".into(),
-        "umar".into(),
+        "/home/sam".into(),
+        "sam".into(),
     ];
     let r = report(
         &f,
         &run_checks(&f),
-        "joined Home-5G from /home/umar (user umar), phone serial ABC123",
+        "joined Home-5G from /home/sam (user sam), phone serial ABC123",
     );
-    for leak in ["Home-5G", "ABC123", "/home/umar", "umar"] {
+    for leak in ["Home-5G", "ABC123", "/home/sam", "sam"] {
         assert!(!r.contains(leak), "{leak} leaked:\n{r}");
     }
     assert!(r.contains("[hidden]"));

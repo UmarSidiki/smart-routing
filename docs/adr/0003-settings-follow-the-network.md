@@ -21,6 +21,6 @@ before this change (`[links.wlan0]`) keep working.
 
 ## Consequences
 
-- A 20 GB monthly allowance and the name "Pixel 8" stay with the phone across hotspot subnets.
+- A 20 GB monthly allowance and the name "My phone" stay with the phone across hotspot subnets.
 - Renaming a NetworkManager profile moves its settings with it.
 - The report must mask these names, because they can identify a person's home network.

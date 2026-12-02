@@ -1,6 +1,6 @@
 //! A connection's identity is its network, not its adapter: the Wi-Fi or wired profile name from
 //! NetworkManager, a USB phone's serial number, and only then the adapter name. Settings follow
-//! the network, so "Pixel 8" and its data allowance stay with the phone when the hotspot's subnet
+//! the network, so "My phone" and its data allowance stay with the phone when the hotspot's subnet
 //! changes, and a Wi-Fi name keeps its share when the adapter is renamed.
 
 use std::collections::HashMap;

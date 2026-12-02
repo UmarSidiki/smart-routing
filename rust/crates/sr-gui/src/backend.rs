@@ -31,6 +31,8 @@ enum Kind {
     Service {
         client: Client,
         last_proxy: Option<String>,
+        /// Asks the worker for a snapshot now instead of at the end of its wait.
+        poke: mpsc::Sender<()>,
     },
     Embedded {
         scheduler: Arc<Mutex<Scheduler>>,
@@ -56,6 +58,7 @@ impl Backend {
         if let Some(client) = Client::connect_default() {
             let worker = client.clone();
             let (tx, rx) = mpsc::channel();
+            let (poke, poked) = mpsc::channel::<()>();
             thread::spawn(move || loop {
                 let snap = worker.call(&Request::Snapshot).map_or_else(
                     |e| Snapshot {
@@ -74,13 +77,19 @@ impl Backend {
                     return;
                 }
                 ctx.request_repaint();
-                thread::sleep(ROUND);
+                match poked.recv_timeout(ROUND) {
+                    // A change was just sent: give the service a moment to act on it.
+                    Ok(()) => thread::sleep(Duration::from_millis(250)),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                }
             });
             return Self {
                 rx,
                 kind: Kind::Service {
                     client,
                     last_proxy: None,
+                    poke,
                 },
             };
         }
@@ -204,10 +213,11 @@ impl Backend {
     /// there is no service and the caller saves the config itself.
     pub fn set_mode(&mut self, mode: sr_config::SharingMode) -> Result<bool, String> {
         match &mut self.kind {
-            Kind::Service { client, .. } => {
+            Kind::Service { client, poke, .. } => {
                 let reply = client
                     .call(&Request::SetMode { mode })
                     .map_err(|e| e.to_string())?;
+                let _ = poke.send(());
                 if reply.ok {
                     Ok(true)
                 } else {
@@ -323,13 +333,13 @@ fn demo_snapshot() -> Snapshot {
             ..Interface::default()
         },
         Interface {
-            name: "enp5s0f3u1i1".into(),
+            name: "usb0".into(),
             state: "UP".into(),
             ipv4: vec!["10.180.39.186".into()],
             gateway: Some("10.180.39.216".into()),
             candidate: true,
             phone: true,
-            product: Some("Pixel 8".into()),
+            product: Some("My phone".into()),
             ..Interface::default()
         },
         Interface {
@@ -380,26 +390,26 @@ fn demo_snapshot() -> Snapshot {
                 None,
             ),
             link(
-                "enp5s0f3u1i1",
-                "Pixel 8",
+                "usb0",
+                "My phone",
                 "amber",
                 Some("usb:demo"),
                 true,
                 false,
-                Some("Pixel 8"),
+                Some("My phone"),
                 820_000.0,
                 150_000.0,
                 1_400_000_000,
                 None,
             ),
             link(
-                "Pixel 8 proxy",
-                "Pixel 8 proxy",
+                "Phone proxy",
+                "Phone proxy",
                 "amber",
                 Some("usb:demo"),
                 true,
                 false,
-                Some("Pixel 8"),
+                Some("My phone"),
                 360_000.0,
                 90_000.0,
                 640_000_000,

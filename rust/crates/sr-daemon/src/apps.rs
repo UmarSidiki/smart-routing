@@ -92,7 +92,7 @@ mod tests {
         };
         let ifaces = [iface("wlan0"), iface("eth0")];
         let proxy = ProxyConfig {
-            name: "Pixel".into(),
+            name: "Phone".into(),
             kind: sr_config::ProxyKind::Socks5,
             networks: vec![],
             port: 1080,
@@ -102,12 +102,12 @@ mod tests {
             via: None,
         };
         let got = resolve(
-            &[rule("firefox", &["Home-5G", "Pixel"], Some("eth0"))],
+            &[rule("firefox", &["Home-5G", "Phone"], Some("eth0"))],
             &identity,
             &ifaces,
             &[proxy],
         );
-        assert_eq!(got[0].allowed, ["wlan0", "Pixel"]);
+        assert_eq!(got[0].allowed, ["wlan0", "Phone"]);
         assert_eq!(got[0].backup.as_deref(), Some("eth0"));
     }
 

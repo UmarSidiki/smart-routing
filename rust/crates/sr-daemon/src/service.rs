@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{fs, thread};
@@ -17,7 +17,7 @@ use sr_linux::model::Interface;
 use sr_linux::weights;
 
 use crate::engine::{Engine, Round};
-use crate::events::{self, Event};
+use crate::events;
 use crate::probe;
 use crate::snapshot;
 use crate::usage;
@@ -272,7 +272,16 @@ pub fn run_once(
     Ok(round)
 }
 
-fn spawn_monitor() -> std::io::Result<Receiver<Event>> {
+/// Why the service loop woke before its timer.
+#[derive(Debug)]
+pub enum Wake {
+    /// Routes, links or addresses changed; they come in bursts.
+    Network,
+    /// A setting was saved through the control socket; act on it at once.
+    Settings,
+}
+
+fn spawn_monitor(tx: mpsc::Sender<Wake>) -> std::io::Result<()> {
     let mut child = Command::new("ip")
         .args(events::MONITOR_ARGS)
         .stdout(Stdio::piped())
@@ -282,18 +291,15 @@ fn spawn_monitor() -> std::io::Result<Receiver<Event>> {
         .stdout
         .take()
         .ok_or_else(|| std::io::Error::other("no stdout"))?;
-    let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         for line in BufReader::new(out).lines().map_while(Result::ok) {
-            if let Some(ev) = events::parse_line(&line, OWN_METRIC) {
-                if tx.send(ev).is_err() {
-                    break;
-                }
+            if events::parse_line(&line, OWN_METRIC).is_some() && tx.send(Wake::Network).is_err() {
+                break;
             }
         }
         let _ = child.wait();
     });
-    Ok(rx)
+    Ok(())
 }
 
 /// Never returns unless the event stream ends.
@@ -448,7 +454,8 @@ fn run_forever_linux(engine: &mut Engine, log: &dyn Fn(&str)) -> Result<(), Stri
     use sr_api::Snapshot;
 
     let mut usage = usage::load(Path::new(usage::PATH));
-    let control = Arc::new(Control::new(engine));
+    let (wake, rx) = mpsc::channel();
+    let control = Arc::new(Control::new(engine, wake.clone()));
     control
         .serve()
         .map_err(|e| format!("cannot open the control socket: {e}"))?;
@@ -461,7 +468,7 @@ fn run_forever_linux(engine: &mut Engine, log: &dyn Fn(&str)) -> Result<(), Stri
             log(&format!("local proxy not started: {e}"));
         }
     }
-    let rx = spawn_monitor().map_err(|e| format!("cannot start `ip monitor`: {e}"))?;
+    spawn_monitor(wake).map_err(|e| format!("cannot start `ip monitor`: {e}"))?;
     let mut last_bytes: HashMap<String, u64> = HashMap::new();
     let mut warned: HashSet<String> = HashSet::new();
     let mut last_save = Instant::now();
@@ -497,6 +504,15 @@ fn run_forever_linux(engine: &mut Engine, log: &dyn Fn(&str)) -> Result<(), Stri
                 }
             }
             (_, false) => {}
+        }
+        // Say the new mode at once; the rest of the snapshot follows when this round ends.
+        if let Some(snap) = control
+            .snapshot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            snap.mode = wanted;
         }
         if wanted == SharingMode::Route {
             match &first_proxy {
@@ -637,8 +653,9 @@ fn run_forever_linux(engine: &mut Engine, log: &dyn Fn(&str)) -> Result<(), Stri
         }
         engine.tick(TICK.as_secs_f64());
         match rx.recv_timeout(TICK) {
-            Ok(_) => {
-                // Events come in bursts; let it settle, then drain.
+            Ok(Wake::Settings) => while rx.try_recv().is_ok() {},
+            Ok(Wake::Network) => {
+                // Network events come in bursts; let them settle, then drain.
                 thread::sleep(DEBOUNCE);
                 while rx.try_recv().is_ok() {}
             }

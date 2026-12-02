@@ -19,6 +19,8 @@ pub struct Layout {
     /// Users besides root who may change settings through the control socket.
     pub users: PathBuf,
     pub desktop: PathBuf,
+    /// The app's logo, found by the desktop entry's `Icon=smart-routing`.
+    pub icon: PathBuf,
 }
 
 impl Layout {
@@ -29,6 +31,7 @@ impl Layout {
             config: root.join("etc/smart-routing/config.toml"),
             users: root.join("etc/smart-routing/users"),
             desktop: root.join("usr/share/applications/smart-routing.desktop"),
+            icon: root.join("usr/share/icons/hicolor/scalable/apps/smart-routing.svg"),
         }
     }
 }
@@ -86,6 +89,7 @@ pub fn install(
     let bin = Path::new("/usr/local/bin");
     write(&layout.unit, &files::systemd_unit(bin), 0o644)?;
     write(&layout.desktop, &files::desktop_entry(bin), 0o644)?;
+    write(&layout.icon, files::ICON_SVG, 0o644)?;
     if !layout.config.exists() {
         let text = match user_config.filter(|p| p.is_file()) {
             Some(path) => fs::read_to_string(path)?,
@@ -105,7 +109,7 @@ pub fn install(
 pub fn uninstall(root: &Path) -> io::Result<Vec<PathBuf>> {
     let layout = Layout::new(root);
     let mut files: Vec<PathBuf> = BINARIES.iter().map(|b| layout.bin_dir.join(b)).collect();
-    files.extend([layout.unit, layout.desktop, layout.users]);
+    files.extend([layout.unit, layout.desktop, layout.icon, layout.users]);
     let mut removed = Vec::new();
     for f in files {
         match fs::remove_file(&f) {
@@ -185,8 +189,12 @@ mod tests {
         fs::write(from.join("sr"), "bin").unwrap();
         let layout = install(&root, &from, None, None).unwrap();
         let removed = uninstall(&root).unwrap();
-        assert_eq!(removed.len(), 3);
-        assert!(layout.config.exists() && !layout.unit.exists());
+        assert_eq!(
+            removed.len(),
+            4,
+            "sr, the unit, the desktop entry and the logo"
+        );
+        assert!(layout.config.exists() && !layout.unit.exists() && !layout.icon.exists());
         assert!(uninstall(&root).unwrap().is_empty());
     }
 

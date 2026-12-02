@@ -91,9 +91,9 @@ Run a SOCKS5 or HTTP proxy app on your phone (USB or Wi-Fi tethering), and add i
 
 ```toml
 [[proxies]]
-name = "Pixel 8"
+name = "My phone"
 kind = "socks5"          # or "http"
-networks = ["Pixel 8 hotspot", "Home-5G"]   # NetworkManager connection names
+networks = ["Phone hotspot", "Home-5G"]   # NetworkManager connection names
 port = 1080
 user = "me"              # optional
 pass = "secret"          # optional
@@ -140,7 +140,7 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md). The words this project uses are i
 | [Packaging](docs/packaging.md) | distribution packages |
 | [Rust workspace](rust/README.md) | crate map, build, config |
 | [Changelog](CHANGELOG.md) | what changed |
-| [Screenshots](docs/images) | Home dark/light, Apps, Proxy, Settings, Health |
+| [Screenshots](docs/images) | Home dark/light, Apps, Proxy, Speed test, Settings, Health |
 
 ## Credits and license
 

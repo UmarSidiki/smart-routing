@@ -423,7 +423,7 @@ fn dialog(ui: &mut Ui, m: &mut Model, st: &mut State) {
                 ui.label("Name");
                 ui.add(
                     egui::TextEdit::singleline(&mut form.name)
-                        .hint_text("Pixel 8")
+                        .hint_text("My phone")
                         .char_limit(40)
                         .desired_width(220.0),
                 );
@@ -620,7 +620,7 @@ fn demo_networks() -> Vec<SavedNetwork> {
     [
         ("Home Wi-Fi", "802-11-wireless", "wlan0", true),
         ("Office cable", "802-3-ethernet", "eno1", false),
-        ("Pixel 8 hotspot", "802-11-wireless", "", false),
+        ("Phone hotspot", "802-11-wireless", "", false),
         ("Cafe Wi-Fi", "802-11-wireless", "", false),
     ]
     .into_iter()

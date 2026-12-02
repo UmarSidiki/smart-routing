@@ -9,6 +9,7 @@ Today the only supported install is building from source (see [Installation](ins
 | `/usr/bin/sr`, `/usr/bin/smart-routing-gui` | `cargo build --release` outputs |
 | `/usr/lib/systemd/system/smart-routing.service` | `sr-install` writes the unit text; a package should ship the same text with `ExecStart=/usr/bin/sr daemon` and `ExecStopPost=/usr/bin/sr cleanup` |
 | `/usr/share/applications/smart-routing.desktop` | same, with `Exec=smart-routing-gui` |
+| `/usr/share/icons/hicolor/scalable/apps/smart-routing.svg` | `rust/crates/sr-gui/assets/logo.svg` |
 | `/etc/smart-routing/config.toml` | optional, mode 0600 (it can hold proxy passwords), marked as a config file so upgrades keep edits |
 | `/etc/smart-routing/users` | optional; the uid allowed to change settings without root. `sr install` writes it from `SUDO_UID`; a package without it leaves changes to group/root policy |
 | `/usr/share/doc/smart-routing/THIRD-PARTY-NOTICES.md` | licences, including Apache-2.0 for `tun-rs` and `ipstack` |

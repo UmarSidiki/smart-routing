@@ -27,6 +27,9 @@ pub fn systemd_unit(bin_dir: &Path) -> String {
     )
 }
 
+/// The logo, the same file the window draws in its sidebar.
+pub const ICON_SVG: &str = include_str!("../../sr-gui/assets/logo.svg");
+
 pub fn desktop_entry(bin_dir: &Path) -> String {
     format!(
         "[Desktop Entry]\n\
@@ -34,7 +37,7 @@ pub fn desktop_entry(bin_dir: &Path) -> String {
          Name=Smart Routing\n\
          Comment=Combine several internet connections\n\
          Exec={}/smart-routing-gui\n\
-         Icon=network-wired\n\
+         Icon=smart-routing\n\
          Categories=Network;\n\
          Terminal=false\n",
         bin_dir.display()
@@ -58,5 +61,7 @@ mod tests {
         let d = desktop_entry(Path::new("/usr/local/bin"));
         assert!(d.starts_with("[Desktop Entry]\nType=Application\n"));
         assert!(d.contains("Exec=/usr/local/bin/smart-routing-gui\n"));
+        assert!(d.contains("Icon=smart-routing\n"));
+        assert!(ICON_SVG.starts_with("<svg"));
     }
 }

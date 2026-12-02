@@ -48,6 +48,7 @@ pub struct App {
     health: health::State,
     activity: activity::State,
     themed: bool,
+    logo: Option<egui::TextureHandle>,
 }
 
 /// What the sidebar says about sharing, as icon, colour and words.
@@ -78,21 +79,25 @@ impl App {
             activity: activity::State::default(),
             light,
             themed: false,
+            logo: None,
         }
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui, compact: bool, status: &Status) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::hover());
-            ui.painter().rect_filled(rect, 9, theme::accent());
-            ui.painter().text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                icons::SHARE_NETWORK,
-                egui::FontId::proportional(18.0),
-                theme::on_accent(),
-            );
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(34.0, 34.0), egui::Sense::hover());
+            if self.logo.is_none() {
+                self.logo = crate::logo::texture(ui.ctx());
+            }
+            if let Some(logo) = &self.logo {
+                ui.painter().image(
+                    logo.id(),
+                    rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+            }
             if !compact {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;

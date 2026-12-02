@@ -52,9 +52,9 @@ Turn on a SOCKS5 or HTTP proxy app on your phone (USB or Wi-Fi tethering), then 
 
 ```toml
 [[proxies]]
-name = "Pixel 8"            # shown in `sr status` and the GUI
+name = "My phone"            # shown in `sr status` and the GUI
 kind = "socks5"             # or "http"
-networks = ["Pixel 8 hotspot", "Home-5G"]  # NetworkManager connection names
+networks = ["Phone hotspot", "Home-5G"]  # NetworkManager connection names
 port = 1080
 user = "me"                 # optional
 pass = "secret"             # optional
@@ -80,7 +80,7 @@ period = "week"             # day | week | month
 [[apps]]
 id = "org.mozilla.firefox"
 connections = ["Home-5G"]
-backup = "Pixel 8 hotspot"
+backup = "Phone hotspot"
 limit_mbit = 100.0
 ```
 

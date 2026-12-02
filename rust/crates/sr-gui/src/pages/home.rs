@@ -236,6 +236,14 @@ fn kind(m: &Model, s: &LinkSnapshot) -> (&'static str, &'static str) {
     }
 }
 
+/// A connection's own name and colour, as Home shows them.
+pub fn name_and_color(m: &Model, s: &LinkSnapshot) -> (String, egui::Color32) {
+    (
+        s.display_name.clone().unwrap_or_else(|| s.name.clone()),
+        theme::swatch(s.color.as_deref().unwrap_or(default_color(m, s))),
+    )
+}
+
 fn default_color(m: &Model, s: &LinkSnapshot) -> &'static str {
     if s.phone || is_proxy(m, s) {
         "amber"

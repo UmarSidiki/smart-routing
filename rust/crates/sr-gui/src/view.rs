@@ -217,7 +217,7 @@ mod tests {
         };
         let mut interfaces = vec![
             iface("wlan0", true),
-            iface("enp5s0f3u1i1", true),
+            iface("usb0", true),
             iface("eno1", false),
             iface("lo", true),
         ];
@@ -226,9 +226,9 @@ mod tests {
             interfaces,
             stats: vec![
                 stat("wlan0", LinkState::Up),
-                stat("enp5s0f3u1i1", LinkState::Down),
+                stat("usb0", LinkState::Down),
                 LinkSnapshot::from(&SlotStats {
-                    name: "Pixel USB".into(),
+                    name: "Phone USB".into(),
                     state: [LinkState::Up; 2],
                     weight: [1.0; 2],
                     peak: [0.0; 2],

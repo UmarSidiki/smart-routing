@@ -128,6 +128,11 @@ stop_daemon() { # signal
     kill "-$1" "$DAEMON" 2>/dev/null || true
     wait "$DAEMON" 2>/dev/null || true
 }
+timed() { # seconds command...: the command succeeds and takes no longer than that
+    local limit=$(($1 * 1000000)) start=${EPOCHREALTIME/./}; shift
+    "$@" || return 1
+    (( ${EPOCHREALTIME/./} - start <= limit ))
+}
 wait_for() { # seconds command...
     local t="$1"; shift
     for _ in $(seq $((t * 4))); do "$@" && return 0; sleep 0.25; done
@@ -171,6 +176,15 @@ check "both uplinks carry downloads" spread "$a" "$b"
 check "more than one uplink's speed in total" test "$(mbit "$secs" "$bytes")" -gt 50
 check "ping through VPN mode reaches a real host" ping -c 2 -W 3 203.0.113.10
 check "ping to an address nobody has gets no answer" bash -c '! ping -c 2 -W 2 203.0.113.99'
+switched() { # mode test: switch through the control socket, print how long until the test holds
+    local start=$EPOCHREALTIME
+    "$SR" mode "$1" >/dev/null || return 1
+    wait_for 10 "$2" || return 1
+    echo "        switched to $1 in $(( (${EPOCHREALTIME/./} - ${start/./}) / 1000 )) ms"
+}
+route_only() { both_nexthops && ! ip link show sr0 >/dev/null 2>&1; }
+check "VPN mode to route mode within 2 s" timed 2 switched routes route_only
+check "route mode back to VPN mode within 2 s" timed 2 switched vpn vpn_up
 stop_daemon KILL
 check "a crash takes sr0 and its routes away" wait_for 5 vpn_gone
 "$SR" cleanup >/dev/null 2>&1 || true

@@ -16,7 +16,6 @@ pub const FLOPPY_DISK: &str = "\u{E248}";
 pub const ARROW_CLOCKWISE: &str = "\u{E036}";
 pub const MAGNIFYING_GLASS: &str = "\u{E30C}";
 pub const APP_WINDOW: &str = "\u{E464}";
-pub const SHARE_NETWORK: &str = "\u{E408}";
 pub const WIFI_HIGH: &str = "\u{E4EA}";
 pub const DEVICE_MOBILE: &str = "\u{E1E0}";
 pub const BLUETOOTH: &str = "\u{E0DA}";

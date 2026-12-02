@@ -80,16 +80,16 @@ impl Store {
             },
         );
         config.links.insert(
-            "enp5s0f3u1i1".into(),
+            "usb0".into(),
             sr_config::LinkConfig {
-                name: Some("Pixel 8".into()),
+                name: Some("My phone".into()),
                 color: Some("amber".into()),
                 share: 1,
                 ..Default::default()
             },
         );
         config.proxies.push(sr_config::ProxyConfig {
-            name: "Pixel 8 proxy".into(),
+            name: "Phone proxy".into(),
             kind: sr_config::ProxyKind::Socks5,
             networks: vec!["usb:demo".into()],
             port: 1080,
@@ -102,7 +102,7 @@ impl Store {
             id: "org.mozilla.firefox".into(),
             exe: Some("firefox".into()),
             connections: vec!["Home Wi-Fi".into()],
-            backup: Some("Pixel 8".into()),
+            backup: Some("My phone".into()),
             limit_mbit: 100.0,
         });
         Self {

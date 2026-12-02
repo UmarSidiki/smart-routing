@@ -112,6 +112,7 @@ pub fn speedtest(url: Option<&str>, links: Option<&str>) -> ExitCode {
         url.unwrap_or(speedtest::DEFAULT_URL),
         Duration::from_secs(6),
         &|label| eprintln!("testing {label} ..."),
+        &|_, _| {},
     );
     for (name, r) in &report.per_link {
         match r {

@@ -3,6 +3,7 @@ mod backend;
 mod events;
 mod icons;
 mod jobs;
+mod logo;
 mod model;
 mod notify;
 mod pages;
@@ -33,6 +34,10 @@ fn main() -> eframe::Result {
         .with_app_id("smart-routing")
         .with_inner_size(size)
         .with_min_inner_size([720.0, 520.0]);
+    let viewport = match logo::window_icon() {
+        Some(icon) => viewport.with_icon(icon),
+        None => viewport,
+    };
     eframe::run_native(
         "Smart Routing",
         eframe::NativeOptions {
