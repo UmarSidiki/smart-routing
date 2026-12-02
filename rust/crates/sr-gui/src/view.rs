@@ -20,6 +20,19 @@ pub struct Headline {
     pub detail: String,
 }
 
+/// Connections that carry traffic now: present, in use and with internet.
+pub fn working(stats: &[LinkSnapshot]) -> Vec<&LinkSnapshot> {
+    stats
+        .iter()
+        .filter(|s| s.present && s.usable && s.state[Family::V4.idx()] == LinkState::Up)
+        .collect()
+}
+
+/// A connection's name as the person gave it, else the adapter or proxy name.
+pub fn label(s: &LinkSnapshot) -> String {
+    s.display_name.clone().unwrap_or_else(|| s.name.clone())
+}
+
 /// The one-sentence answer shown at the top of Home.
 pub fn headline(stats: &[LinkSnapshot], error: Option<&str>, online: bool) -> Headline {
     let say = |tone, title: &str, detail: &str| Headline {
@@ -42,20 +55,18 @@ pub fn headline(stats: &[LinkSnapshot], error: Option<&str>, online: bool) -> He
             "Plug in Ethernet, join a Wi-Fi network or connect a phone.",
         );
     }
-    let up = present
-        .iter()
-        .filter(|s| s.state[Family::V4.idx()] == LinkState::Up)
-        .count();
-    match up {
+    let up = working(stats);
+    match up.len() {
         0 => say(
             Tone::Bad,
             "No connection has internet",
             "Smart Routing keeps checking and will use a connection as soon as it works.",
         ),
+        // One connection is a working setup (a phone proxy on its own, for one), not a problem.
         1 => say(
-            Tone::Warn,
-            "Using 1 connection",
-            "Add a second connection (Wi-Fi, a phone, another cable) to share the load.",
+            Tone::Good,
+            &format!("Working: using {}", label(up[0])),
+            "Everything goes through this one connection. Add another (Wi-Fi, a phone, a cable) to share the load.",
         ),
         n if !online => say(
             Tone::Warn,
@@ -173,7 +184,13 @@ mod tests {
     fn headline_tells_the_state_in_plain_words() {
         assert_eq!(headline(&[], None, true).tone, Tone::Bad);
         let one = [stat("a", LinkState::Up), stat("b", LinkState::Down)];
-        assert_eq!(headline(&one, None, true).title, "Using 1 connection");
+        let h = headline(&one, None, true);
+        assert_eq!(
+            h.tone,
+            Tone::Good,
+            "one working connection is not a problem"
+        );
+        assert!(h.title.starts_with("Working: using "), "{}", h.title);
         let two = [stat("a", LinkState::Up), stat("b", LinkState::Up)];
         let h = headline(&two, None, true);
         assert_eq!(

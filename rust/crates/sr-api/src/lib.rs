@@ -2,6 +2,10 @@
 //! window and `sr` read [`Snapshot`] and send [`Request`] over a Unix socket, one JSON object per
 //! line. Without the service the window runs an engine in-process and produces the same snapshot.
 
+mod proxy;
+
+pub use proxy::{ProxyFind, ProxyStatus};
+
 use serde::{Deserialize, Serialize};
 use sr_config::{Config, SharingMode};
 use sr_core::allowance::Period;
@@ -95,6 +99,9 @@ pub struct Snapshot {
     pub interfaces: Vec<Interface>,
     pub plan: RoutePlan,
     pub error: Option<String>,
+    /// Each phone proxy as the service last looked for it. Older services send none.
+    #[serde(default)]
+    pub proxies: Vec<ProxyStatus>,
 }
 
 impl Default for Snapshot {
@@ -109,6 +116,7 @@ impl Default for Snapshot {
             interfaces: Vec::new(),
             plan: RoutePlan::default(),
             error: None,
+            proxies: Vec::new(),
         }
     }
 }

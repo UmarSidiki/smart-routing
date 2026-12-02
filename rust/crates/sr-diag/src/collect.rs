@@ -46,6 +46,11 @@ fn secrets(config: &sr_config::Config) -> Vec<String> {
     out
 }
 
+/// True when the background service is installed, by `sr install` or a distro package.
+pub fn service_installed() -> bool {
+    sr_install::service_installed(Path::new("/"))
+}
+
 fn legacy_service(layout: &sr_install::Layout) -> bool {
     let text = std::fs::read_to_string(&layout.unit).unwrap_or_default();
     text.contains("smart-routing daemon") || text.contains("/usr/lib/smart-routing")
@@ -66,7 +71,7 @@ pub fn facts(interfaces: Vec<sr_linux::model::Interface>, is_root: bool) -> Fact
         legacy_service: legacy_service(&layout),
         ip_found: sr_install::distro::ip_installed(),
         has_systemd: std::path::Path::new("/run/systemd/system").exists(),
-        service_installed: layout.unit.exists(),
+        service_installed: service_installed(),
         service_active: service_active(),
         config_found: sr_config::default_path().exists(),
         version: env!("CARGO_PKG_VERSION").into(),

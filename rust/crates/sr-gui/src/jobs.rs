@@ -1,5 +1,6 @@
 //! One-shot background jobs (speed test, health check) the window can start and poll.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
@@ -9,6 +10,11 @@ use sr_diag::{Check, Facts};
 use sr_dl::fetch::HttpFetcher;
 use sr_dl::speedtest::{self, Report};
 use sr_proxy::discover::{self, Found};
+
+use crate::speed_view::Target;
+
+/// How long the speed test reads on each connection.
+pub const WINDOW: Duration = Duration::from_secs(6);
 
 #[derive(Clone, Debug, Default)]
 pub enum Job<T> {
@@ -32,27 +38,45 @@ pub fn get<T: Clone>(j: &Shared<T>) -> Job<T> {
     lock(j).clone()
 }
 
+/// Forget a finished job, so the next look starts afresh.
+pub fn reset<T>(j: &Shared<T>) {
+    let mut job = lock(j);
+    if !matches!(*job, Job::Running(_)) {
+        *job = Job::Idle;
+    }
+}
+
 pub fn is_running<T>(j: &Shared<T>) -> bool {
     matches!(*lock(j), Job::Running(_))
 }
 
-pub fn start_speedtest(ctx: egui::Context, job: &Shared<Report>, live: &Live, names: Vec<String>) {
+/// Measure every target alone, then all together, on a background thread. Setting `stop` ends
+/// the test early.
+pub fn start_speedtest(
+    ctx: egui::Context,
+    job: &Shared<Report>,
+    live: &Live,
+    stop: &Arc<AtomicBool>,
+    targets: Vec<Target>,
+) {
     if is_running(job) {
         return;
     }
-    if names.is_empty() {
+    if targets.is_empty() {
         *lock(job) = Job::Failed(
-            "No real adapter is up. Connect Wi-Fi, Ethernet or a USB tether, then try again."
+            "No connection is online. Connect Wi-Fi, Ethernet, a USB tether or a phone proxy, then try again."
                 .into(),
         );
         return;
     }
+    stop.store(false, Ordering::Relaxed);
     *lock(job) = Job::Running("starting".into());
-    *lock(live) = vec![Vec::new(); names.len() + 1];
-    let job = Arc::clone(job);
-    let live = Arc::clone(live);
+    *lock(live) = vec![Vec::new(); targets.len() + 1];
+    let (job, live, stop) = (Arc::clone(job), Arc::clone(live), Arc::clone(stop));
     thread::spawn(move || {
-        let result = HttpFetcher::new(&names.iter().cloned().map(Some).collect::<Vec<_>>())
+        let names: Vec<String> = targets.iter().map(|t| t.name.clone()).collect();
+        let routes: Vec<_> = targets.into_iter().map(|t| t.route).collect();
+        let result = HttpFetcher::with_routes(&routes)
             .map_err(|e| e.to_string())
             .map(|fetcher| {
                 let phase = |label: &str| {
@@ -62,8 +86,9 @@ pub fn start_speedtest(ctx: egui::Context, job: &Shared<Report>, live: &Live, na
                 speedtest::run(
                     &fetcher,
                     &names,
-                    speedtest::DEFAULT_URL,
-                    Duration::from_secs(6),
+                    &speedtest::URLS,
+                    WINDOW,
+                    &stop,
                     &phase,
                     &|phase, mbit| {
                         if let Some(list) = lock(&live).get_mut(phase) {

@@ -182,22 +182,43 @@ fn status_of(model: &Model) -> Status {
         .or_else(|| snap.and_then(|s| s.proxy_listen.clone()));
     let (icon, color, text) = if model.is_demo() || service {
         match model.mode() {
-            SharingMode::Off => (icons::WIFI_SLASH, theme::muted(), "Sharing is off"),
-            SharingMode::Route if online => (icons::CHECK_CIRCLE, theme::good(), "Route mode on"),
-            SharingMode::Vpn if online => (icons::CHECK_CIRCLE, theme::good(), "VPN mode on"),
-            _ => (
-                icons::WARNING,
-                theme::warn(),
-                "Waiting for a second connection",
-            ),
+            SharingMode::Off => (icons::WIFI_SLASH, theme::muted(), "Sharing is off".into()),
+            SharingMode::Route if online => {
+                (icons::CHECK_CIRCLE, theme::good(), "Route mode on".into())
+            }
+            SharingMode::Vpn if online => {
+                (icons::CHECK_CIRCLE, theme::good(), "VPN mode on".into())
+            }
+            _ => {
+                let working = snap
+                    .map(|s| crate::view::working(&s.stats))
+                    .unwrap_or_default();
+                match working.as_slice() {
+                    [] => (
+                        icons::WARNING,
+                        theme::warn(),
+                        "No connection has internet".into(),
+                    ),
+                    [one] => (
+                        icons::CHECK_CIRCLE,
+                        theme::good(),
+                        format!("Using {}", crate::view::label(one)),
+                    ),
+                    _ => (icons::WARNING, theme::warn(), "Starting to share".into()),
+                }
+            }
         }
     } else {
-        (icons::WARNING, theme::warn(), "Background service off")
+        (
+            icons::WARNING,
+            theme::warn(),
+            "Background service off".into(),
+        )
     };
     Status {
         icon,
         color,
-        text: text.to_owned(),
+        text,
         proxy,
     }
 }
@@ -244,6 +265,7 @@ impl eframe::App for App {
                             ui.add_space(pad);
                             ui.vertical(|ui| {
                                 ui.set_width(width);
+                                crate::pages::banner::service(ui, model);
                                 match self.page {
                                     Page::Home => home::show(ui, model, &mut self.home),
                                     Page::Apps => apps::show(ui, model, &mut self.apps),

@@ -14,6 +14,7 @@ use sr_linux::model::Interface;
 use sr_linux::weights;
 
 use crate::engine::{Engine, Round};
+pub use crate::phones::{resolve_proxies, Resolved};
 use crate::probe;
 
 // The service loop itself runs on Linux only.
@@ -99,74 +100,6 @@ pub fn weights_for(
     shares
 }
 
-/// Give each configured proxy an address for this round: a fixed one, or the gateway of a
-/// network the person trusts. The adapter that hosts a phone proxy is kept for it alone.
-pub fn resolve_proxies(
-    config: &Config,
-    links: &[Interface],
-    identity: &Identity,
-    pinned: &sr_platform::Pinned,
-) -> (Vec<sr_config::ProxyConfig>, HashSet<String>, Vec<String>) {
-    let mut resolved = Vec::new();
-    let mut excluded = HashSet::new();
-    let mut notes = Vec::new();
-    for proxy in &config.proxies {
-        let adapter = links.iter().find(|i| {
-            i.candidate
-                && i.is_up()
-                && proxy
-                    .networks
-                    .iter()
-                    .any(|n| identity.key(&i.name).as_deref() == Some(n.as_str()) || i.name == *n)
-        });
-        if let (Some(link), false) = (adapter, proxy.networks.is_empty()) {
-            // A trusted proxy network carries only traffic to the proxy, also while the proxy
-            // app is not answering: otherwise the tether would flip into sharing and back.
-            // (The window says "Kept for …" on that connection; it is not a warning.)
-            excluded.insert(link.name.clone());
-        }
-        let addr = match proxy.addr {
-            Some(addr) => Some(addr),
-            None => {
-                let Some(link) = adapter else {
-                    notes.push(format!(
-                        "{}: join one of its networks to use this phone proxy.",
-                        proxy.name
-                    ));
-                    continue;
-                };
-                let Some(gateway) = link.gateway.as_deref().and_then(|g| g.parse().ok()) else {
-                    notes.push(format!(
-                        "{}: its network has no address yet. Reconnect the phone's tethering.",
-                        proxy.name
-                    ));
-                    continue;
-                };
-                let addr = std::net::SocketAddr::new(gateway, proxy.port);
-                if pinned
-                    .dial(&link.name, addr, std::time::Duration::from_secs(2))
-                    .is_err()
-                {
-                    let network = identity
-                        .key(&link.name)
-                        .unwrap_or_else(|| link.name.clone());
-                    notes.push(format!(
-                        "You joined {network}, but {} did not answer at {addr}. Check that the proxy is running.",
-                        proxy.name
-                    ));
-                    continue;
-                }
-                Some(addr)
-            }
-        };
-        let mut one = proxy.clone();
-        one.addr = addr;
-        one.via = adapter.map(|link| link.name.clone());
-        resolved.push(one);
-    }
-    (resolved, excluded, notes)
-}
-
 /// Upstream proxies in the form the proxy and health probes use.
 pub fn upstreams_of(proxies: &[sr_config::ProxyConfig]) -> Vec<sr_proxy::upstream::Upstream> {
     proxies.iter().map(Into::into).collect()
@@ -232,7 +165,16 @@ pub fn run_once(
     let identity = identity::snapshot();
     let pinned = Arc::clone(&engine.pinned);
     let links = pinned.platform().interfaces()?;
-    let (proxies, excluded, notes) = resolve_proxies(&config, &links, &identity, &pinned);
+    let answers = |adapter: &str, addr| {
+        pinned
+            .dial(adapter, addr, std::time::Duration::from_secs(2))
+            .is_ok()
+    };
+    let Resolved {
+        proxies,
+        excluded,
+        status,
+    } = resolve_proxies(&config, &links, &identity, &answers);
     let caps = caps_for(&config, &links, &identity);
     engine.configure(&config, &caps, &proxies);
     engine.blocked = usage.map_or_else(HashSet::new, |u| {
@@ -249,7 +191,11 @@ pub fn run_once(
     });
     round.identity = identity;
     round.proxies = proxies;
-    round.plan.warnings.extend(notes);
+    round
+        .plan
+        .warnings
+        .extend(status.iter().filter_map(sr_api::ProxyStatus::problem));
+    round.proxy_status = status;
     if apply_now && round.changed {
         if Path::new(DISABLED_FLAG).exists() {
             return Ok(round);

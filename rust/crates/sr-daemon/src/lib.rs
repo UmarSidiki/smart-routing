@@ -8,6 +8,7 @@ pub mod apps;
 pub mod control;
 pub mod engine;
 pub mod events;
+pub mod phones;
 pub mod probe;
 pub mod service;
 pub mod snapshot;

@@ -63,6 +63,7 @@ pub fn build(
         interfaces: round.interfaces.clone(),
         plan: round.plan.clone(),
         error,
+        proxies: round.proxy_status.clone(),
     }
 }
 

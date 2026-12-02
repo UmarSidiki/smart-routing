@@ -11,6 +11,7 @@ use crate::jobs::{Health, Shared};
 use crate::notify;
 use crate::store::Store;
 use crate::view::mbit;
+use crate::watch::ServiceWatch;
 use sr_dl::speedtest::Report;
 
 /// 2 s per sample, so this is about three minutes.
@@ -43,6 +44,8 @@ pub struct Model {
     pub feed: Feed,
     pub speed: Shared<Report>,
     pub speed_live: crate::jobs::Live,
+    /// Set to end a running speed test.
+    pub speed_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub health: Shared<Health>,
     pub fix: Shared<String>,
     pub phones: Shared<Vec<sr_proxy::discover::Found>>,
@@ -51,6 +54,8 @@ pub struct Model {
     /// A mode just chosen, shown until the service reports it (or for a few seconds at most), so
     /// the switch never jumps back while the service catches up.
     pending_mode: Option<(sr_config::SharingMode, std::time::Instant)>,
+    /// Looks for the background service while the window runs its own engine.
+    watch: Option<ServiceWatch>,
 }
 
 impl Model {
@@ -61,10 +66,14 @@ impl Model {
             Backend::start(ctx.clone())
         };
         let store = if demo { Store::demo() } else { Store::load() };
-        if !demo && store.config.proxy_autostart {
+        let on_own = !demo && !backend.on_service();
+        // With the service installed, its own proxy starts with it; one from this window would
+        // hold the port and stop the service's proxy from starting.
+        if on_own && store.config.proxy_autostart && !sr_diag::collect::service_installed() {
             // A busy port only leaves the proxy stopped; the Proxy page shows the reason.
             let _ = backend.start_proxy(&store.config.proxy_listen);
         }
+        let watch = on_own.then(|| ServiceWatch::start(ctx.clone()));
         let mut model = Self {
             backend,
             demo,
@@ -73,12 +82,14 @@ impl Model {
             feed: Feed::default(),
             speed: Shared::default(),
             speed_live: crate::jobs::Live::default(),
+            speed_stop: std::sync::Arc::default(),
             health: Shared::default(),
             fix: Shared::default(),
             phones: Shared::default(),
             ctx,
             history: HashMap::new(),
             pending_mode: None,
+            watch,
         };
         if demo {
             model.seed_demo_history();
@@ -194,7 +205,31 @@ impl Model {
     }
 
     /// Take in whatever the engine thread produced since the last frame.
+    /// Switch from the window's own engine to the background service once it answers: its
+    /// settings, its proxy and its view of the links replace the window's own.
+    fn follow_service(&mut self) {
+        if !self.watch.as_ref().is_some_and(ServiceWatch::found) {
+            return;
+        }
+        self.watch = None;
+        self.backend.stop_proxy();
+        self.backend = Backend::start(self.ctx.clone());
+        self.store = Store::load();
+        self.snapshot = None;
+        self.pending_mode = None;
+        if !self.backend.on_service() {
+            // It went away again before the switch: keep looking.
+            self.watch = Some(ServiceWatch::start(self.ctx.clone()));
+        }
+    }
+
+    /// True while the window runs its own engine because the service is not answering.
+    pub fn without_service(&self) -> bool {
+        self.watch.is_some()
+    }
+
     pub fn refresh(&mut self) {
+        self.follow_service();
         for snap in self.backend.poll() {
             if self
                 .pending_mode
@@ -268,9 +303,10 @@ impl Model {
         self.history.get(name)
     }
 
-    pub fn link_names(&self) -> Vec<String> {
-        self.snapshot
-            .as_ref()
-            .map_or_else(Vec::new, crate::view::speedtest_names)
+    /// What a speed test would measure now, and the proxies it has to leave out, in words.
+    pub fn speed_targets(&self) -> (Vec<crate::speed_view::Target>, Vec<String>) {
+        self.snapshot.as_ref().map_or_else(Default::default, |s| {
+            crate::speed_view::targets(s, &self.store.config)
+        })
     }
 }

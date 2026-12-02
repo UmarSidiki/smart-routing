@@ -55,6 +55,14 @@ fn write(path: &Path, text: &str, mode: u32) -> io::Result<()> {
     set_mode(path, mode)
 }
 
+/// Where distro packages (.deb, .rpm, Arch) put the unit; `sr install` uses `/etc` instead.
+pub const PACKAGED_UNIT: &str = "usr/lib/systemd/system";
+
+/// True when the background service is installed under `root`, by `sr install` or a package.
+pub fn service_installed(root: &Path) -> bool {
+    Layout::new(root).unit.exists() || root.join(PACKAGED_UNIT).join(SERVICE).exists()
+}
+
 /// Copy the binaries found in `from`, write the unit, desktop entry and (never overwriting) config.
 /// The GUI binary is optional so a headless build still installs. `user` is the person who ran
 /// `sr install`; they may change settings without root through the control socket. When the
@@ -212,5 +220,21 @@ mod tests {
         }
         fs::remove_dir_all(root).ok();
         fs::remove_dir_all(from).ok();
+    }
+
+    #[test]
+    fn the_service_counts_as_installed_from_sr_install_or_a_package() {
+        let root = temp("installed");
+        assert!(!service_installed(&root));
+        let packaged = root.join(PACKAGED_UNIT).join(SERVICE);
+        fs::create_dir_all(packaged.parent().unwrap()).unwrap();
+        fs::write(&packaged, "[Unit]\n").unwrap();
+        assert!(service_installed(&root));
+        fs::remove_file(&packaged).unwrap();
+        let own = Layout::new(&root).unit;
+        fs::create_dir_all(own.parent().unwrap()).unwrap();
+        fs::write(&own, "[Unit]\n").unwrap();
+        assert!(service_installed(&root));
+        fs::remove_dir_all(root).ok();
     }
 }

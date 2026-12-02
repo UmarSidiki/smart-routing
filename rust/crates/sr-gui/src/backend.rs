@@ -102,13 +102,14 @@ impl Backend {
         let worker_sched = Arc::clone(&scheduler);
         // Probing blocks for seconds, so rounds run on their own thread.
         thread::spawn(move || loop {
-            let (plan, error) = match service::run_once(&mut engine, false, None) {
-                Ok(round) => (round.plan, None),
-                Err(e) => (RoutePlan::default(), Some(e)),
+            let (plan, proxies, error) = match service::run_once(&mut engine, false, None) {
+                Ok(round) => (round.plan, round.proxy_status, None),
+                Err(e) => (RoutePlan::default(), Vec::new(), Some(e)),
             };
             let stats = lock(&worker_sched).snapshot();
             let interfaces = worker_pinned.platform().interfaces().unwrap_or_default();
             let mut snap = Snapshot::from_parts(&stats, plan, interfaces, error);
+            snap.proxies = proxies;
             snap.online = !snap.plan.uplinks.is_empty();
             if tx.send(snap).is_err() {
                 return;
@@ -148,6 +149,11 @@ impl Backend {
             }
         }
         snaps
+    }
+
+    /// True when this window talks to the background service (not its own engine or demo data).
+    pub fn on_service(&self) -> bool {
+        matches!(self.kind, Kind::Service { .. })
     }
 
     pub fn proxy_listen(&self) -> Option<&str> {
@@ -419,6 +425,15 @@ fn demo_snapshot() -> Snapshot {
         interfaces,
         plan: RoutePlan::default(),
         error: None,
+        proxies: vec![sr_api::ProxyStatus {
+            name: "Phone proxy".into(),
+            find: sr_api::ProxyFind::Found {
+                network: "usb:demo".into(),
+                addr: "10.180.39.216:1080".parse().expect("valid address"),
+                adapter: "usb0".into(),
+            },
+            checked: sr_daemon::service::unix_now(),
+        }],
     }
 }
 

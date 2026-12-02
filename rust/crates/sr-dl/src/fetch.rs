@@ -78,29 +78,88 @@ pub trait Fetcher: Send + Sync {
     }
 }
 
-/// reqwest clients, each bound to one network interface with `SO_BINDTODEVICE`.
+/// How one logical link reaches the internet: out of an adapter, through a proxy, or both
+/// (a phone proxy reached over the phone's own adapter). The default is the default route.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Route {
+    /// Bind to this adapter (`SO_BINDTODEVICE` / `IP_BOUND_IF`).
+    pub interface: Option<String>,
+    /// Go through this proxy, such as `socks5h://10.0.0.1:1080` or `http://10.0.0.1:8080`.
+    pub proxy: Option<String>,
+}
+
+impl Route {
+    pub fn adapter(name: impl Into<String>) -> Self {
+        Self {
+            interface: Some(name.into()),
+            proxy: None,
+        }
+    }
+}
+
+/// A proxy URL for a SOCKS5 or HTTP proxy, with a login when there is one. SOCKS5 lets the
+/// proxy resolve names (`socks5h`), so a phone's own DNS is used.
+pub fn proxy_url(socks: bool, addr: std::net::SocketAddr, login: Option<(&str, &str)>) -> String {
+    let scheme = if socks { "socks5h" } else { "http" };
+    match login {
+        Some((user, pass)) => format!("{scheme}://{}:{}@{addr}", escape(user), escape(pass)),
+        None => format!("{scheme}://{addr}"),
+    }
+}
+
+/// Percent-encode everything but unreserved characters, for the user-info part of a URL.
+fn escape(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// reqwest clients, one per link, each following its [`Route`].
 pub struct HttpFetcher {
     clients: Vec<Client>,
 }
 
 impl HttpFetcher {
-    /// `None` leaves a client unbound (uses the default route).
+    /// One client per adapter; `None` leaves a client unbound (uses the default route).
     pub fn new(interfaces: &[Option<String>]) -> Result<Self, FetchError> {
-        let clients = interfaces
+        let routes: Vec<Route> = interfaces
             .iter()
-            .map(|iface| {
-                #[cfg(windows)]
-                let _ = iface;
+            .map(|i| Route {
+                interface: i.clone(),
+                proxy: None,
+            })
+            .collect();
+        Self::with_routes(&routes)
+    }
+
+    pub fn with_routes(routes: &[Route]) -> Result<Self, FetchError> {
+        let clients = routes
+            .iter()
+            .map(|route| {
                 #[cfg_attr(windows, allow(unused_mut))]
                 let mut b = Client::builder()
                     .connect_timeout(Duration::from_secs(8))
                     .timeout(None::<Duration>)
                     .pool_max_idle_per_host(32);
                 // reqwest binds to an adapter on Unix only; on Windows every client is unbound
-                // (a known gap, see docs/requirements.md).
+                // (a known gap, see docs/requirements.md). The binding also covers the hop to
+                // a proxy, which in VPN mode must leave by the phone's adapter.
                 #[cfg(unix)]
-                if let Some(name) = iface {
+                if let Some(name) = &route.interface {
                     b = b.interface(name);
+                }
+                if let Some(url) = &route.proxy {
+                    let proxy = reqwest::Proxy::all(url)
+                        .map_err(|e| FetchError::msg(format!("proxy {url}: {e}")))?;
+                    b = b.proxy(proxy);
+                } else {
+                    // Never pick up a proxy from the environment: each link is measured as it is.
+                    b = b.no_proxy();
                 }
                 b.build()
                     .map_err(|e| FetchError::msg(format!("http client: {e}")))
@@ -312,6 +371,116 @@ mod tests {
     use reqwest::header::{HeaderValue, ETAG, LAST_MODIFIED};
 
     use super::*;
+
+    #[test]
+    fn proxy_urls_carry_the_kind_and_an_escaped_login() {
+        let addr = "10.0.0.1:1080".parse().unwrap();
+        assert_eq!(proxy_url(true, addr, None), "socks5h://10.0.0.1:1080");
+        assert_eq!(proxy_url(false, addr, None), "http://10.0.0.1:1080");
+        assert_eq!(
+            proxy_url(true, addr, Some(("me", "p@ss:word/1"))),
+            "socks5h://me:p%40ss%3Aword%2F1@10.0.0.1:1080"
+        );
+    }
+
+    /// A web server on loopback that answers every request with `body`.
+    fn web_server(body: &'static [u8]) -> std::net::SocketAddr {
+        use std::io::Write;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for mut s in l.incoming().flatten() {
+                let mut req = [0u8; 1024];
+                let _ = s.read(&mut req);
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+                let _ = s.write_all(head.as_bytes());
+                let _ = s.write_all(body);
+            }
+        });
+        addr
+    }
+
+    /// A one-connection SOCKS5 proxy on loopback that accepts a CONNECT to an IPv4 address or
+    /// a name and relays both ways. Returns its address and the target it was asked for.
+    fn socks5_proxy() -> (std::net::SocketAddr, std::sync::mpsc::Receiver<String>) {
+        use std::io::Write;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            let mut b = [0u8; 2];
+            c.read_exact(&mut b).unwrap();
+            let mut methods = vec![0u8; b[1] as usize];
+            c.read_exact(&mut methods).unwrap();
+            c.write_all(&[5, 0]).unwrap();
+            let mut head = [0u8; 4];
+            c.read_exact(&mut head).unwrap();
+            let host = match head[3] {
+                1 => {
+                    let mut ip = [0u8; 4];
+                    c.read_exact(&mut ip).unwrap();
+                    std::net::Ipv4Addr::from(ip).to_string()
+                }
+                3 => {
+                    let mut len = [0u8; 1];
+                    c.read_exact(&mut len).unwrap();
+                    let mut name = vec![0u8; len[0] as usize];
+                    c.read_exact(&mut name).unwrap();
+                    String::from_utf8(name).unwrap()
+                }
+                other => panic!("address type {other}"),
+            };
+            let mut port = [0u8; 2];
+            c.read_exact(&mut port).unwrap();
+            let target = format!("{host}:{}", u16::from_be_bytes(port));
+            tx.send(target.clone()).unwrap();
+            let up =
+                std::net::TcpStream::connect(target.replace("localhost", "127.0.0.1")).unwrap();
+            c.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).unwrap();
+            let (mut c2, mut up2) = (c.try_clone().unwrap(), up.try_clone().unwrap());
+            std::thread::spawn(move || std::io::copy(&mut c2, &mut up2));
+            let mut up = up;
+            let _ = std::io::copy(&mut up, &mut c);
+        });
+        (addr, rx)
+    }
+
+    #[test]
+    fn a_route_through_a_socks5_proxy_downloads_through_it() {
+        let web = web_server(b"hello through the phone");
+        let (proxy, asked) = socks5_proxy();
+        let f = HttpFetcher::with_routes(&[Route {
+            interface: None,
+            proxy: Some(proxy_url(true, proxy, None)),
+        }])
+        .unwrap();
+        let mut got = Vec::new();
+        f.stream(
+            0,
+            &format!("http://localhost:{}/file", web.port()),
+            &mut |_, d| {
+                got.extend_from_slice(d);
+                true
+            },
+        )
+        .unwrap();
+        assert_eq!(got, b"hello through the phone");
+        assert_eq!(
+            asked.recv().unwrap(),
+            format!("localhost:{}", web.port()),
+            "the name travels to the proxy (socks5h), so the phone's DNS is used"
+        );
+    }
+
+    #[test]
+    fn a_route_through_a_proxy_builds_a_client() {
+        let route = Route {
+            interface: None,
+            proxy: Some("socks5h://127.0.0.1:9".into()),
+        };
+        assert!(HttpFetcher::with_routes(&[route, Route::default()]).is_ok());
+    }
 
     fn meta(len: u64, validator: &str) -> Meta {
         Meta {

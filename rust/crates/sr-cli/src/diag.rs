@@ -106,11 +106,14 @@ pub fn speedtest(url: Option<&str>, links: Option<&str>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // `--url` tests that file alone; otherwise the built-in list, with its fallback.
+    let urls: Vec<&str> = url.map_or_else(|| speedtest::URLS.to_vec(), |u| vec![u]);
     let report = speedtest::run(
         &fetcher,
         &names,
-        url.unwrap_or(speedtest::DEFAULT_URL),
+        &urls,
         Duration::from_secs(6),
+        &std::sync::atomic::AtomicBool::new(false),
         &|label| eprintln!("testing {label} ..."),
         &|_, _| {},
     );

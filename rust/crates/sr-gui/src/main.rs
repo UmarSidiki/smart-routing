@@ -7,9 +7,12 @@ mod logo;
 mod model;
 mod notify;
 mod pages;
+mod proxy_view;
+mod speed_view;
 mod store;
 mod theme;
 mod view;
+mod watch;
 mod widgets;
 
 fn main() -> eframe::Result {

@@ -49,6 +49,8 @@ pub struct Round {
     pub interfaces: Vec<Interface>,
     /// The phone proxies with their resolved addresses for this round.
     pub proxies: Vec<sr_config::ProxyConfig>,
+    /// How each phone proxy was looked for this round.
+    pub proxy_status: Vec<sr_api::ProxyStatus>,
 }
 
 /// Share 0 means the person switched the connection off: it stays listed but carries nothing.
@@ -202,6 +204,7 @@ impl Engine {
             identity: Identity::default(),
             interfaces: interfaces.to_vec(),
             proxies: Vec::new(),
+            proxy_status: Vec::new(),
         }
     }
 
