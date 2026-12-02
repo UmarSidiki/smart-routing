@@ -226,7 +226,7 @@ fn is_proxy(m: &Model, s: &LinkSnapshot) -> bool {
 
 fn kind(m: &Model, s: &LinkSnapshot) -> (&'static str, &'static str) {
     if is_proxy(m, s) {
-        (icons::BROADCAST, "Phone proxy")
+        (icons::BROADCAST, "Proxy")
     } else if s.name.starts_with("bnep") {
         (icons::BLUETOOTH, "Bluetooth")
     } else if s.phone {

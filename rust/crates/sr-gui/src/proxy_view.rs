@@ -33,7 +33,7 @@ pub fn status_line(
     if !enabled {
         return line(
             None,
-            "Off. It is not looked for, and the phone's connection is used directly.",
+            "Off. It is not looked for, and its connection is used directly.",
             None,
         );
     }
@@ -44,8 +44,8 @@ pub fn status_line(
     match &status.find {
         ProxyFind::NoNetwork => line(
             None,
-            "Waiting for the phone.",
-            Some("Connect it with USB tethering or join its hotspot."),
+            "Waiting for its connection.",
+            Some("Connect the phone with USB tethering or join its hotspot (or the network)."),
         ),
         ProxyFind::NoAddress { network: n } => line(
             Some(Tone::Warn),
@@ -59,7 +59,7 @@ pub fn status_line(
                 network(n),
                 addr.port()
             ),
-            Some("Open the proxy app on the phone, start it, and check the port."),
+            Some("Start the proxy (the proxy app on the phone) and check the port."),
         ),
         ProxyFind::Found {
             network: n, addr, ..
@@ -75,7 +75,7 @@ pub fn status_line(
                     "Found on {}, but it does not reach the internet.",
                     network(n)
                 ),
-                Some("Check that the phone has mobile data. It is tried again shortly."),
+                Some("Check that the phone has mobile data, or that its VPN is connected. It is tried again shortly."),
             ),
             _ => line(
                 Some(Tone::Warn),

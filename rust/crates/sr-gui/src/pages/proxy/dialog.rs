@@ -75,7 +75,7 @@ pub fn show(ui: &mut Ui, m: &mut Model, slot: &mut Option<Form>, saved: &mut Sav
         ui.set_width(520.0);
         ui.label(
             RichText::new(if adding {
-                "Add a phone proxy".to_owned()
+                "Add a proxy".to_owned()
             } else {
                 format!("Edit {}", form.original.as_deref().unwrap_or_default())
             })
@@ -84,7 +84,7 @@ pub fn show(ui: &mut Ui, m: &mut Model, slot: &mut Option<Form>, saved: &mut Sav
         if adding {
             muted(
                 ui,
-                "Start the proxy app on the phone, then connect the phone with USB tethering or join its hotspot.",
+                "Start the proxy app on the phone (EasyProxy or similar; it also shares the phone's VPN), then connect the phone with USB tethering or join its hotspot. Proxies found on your connections are listed here. For a network's own proxy server, set it up by hand.",
             );
             ui.add_space(8.0);
             added = found_list(ui, m);
@@ -174,7 +174,7 @@ fn found_list(ui: &mut Ui, m: &mut Model) -> Option<Found> {
                 muted(
                     ui,
                     if found.is_empty() {
-                        "No proxy answered. Check that the proxy app is running and the phone is connected."
+                        "No proxy answered at a connection's gateway. Check that the proxy app is running and the phone is connected, or set the proxy up by hand."
                     } else {
                         "Every proxy that answered is already added."
                     },
@@ -231,10 +231,10 @@ fn from_found(m: &Model, f: &Found) -> Form {
 }
 
 fn by_hand(ui: &mut Ui, m: &mut Model, form: &mut Form, saved: &mut Saved) {
-    ui.label(RichText::new("Where is the phone?").strong());
+    ui.label(RichText::new("Which connection needs this proxy?").strong());
     muted(
         ui,
-        "Tick the networks the phone shares. The proxy is found at that network's gateway each time you join it. Only tick networks you control.",
+        "Tick the connections whose internet goes through this proxy. Their traffic is sent only to the proxy. Without a fixed address the proxy is looked for at the connection's gateway (the phone) each time it connects. Only tick networks you control.",
     );
     match networks(m, saved) {
         None => {
@@ -244,7 +244,7 @@ fn by_hand(ui: &mut Ui, m: &mut Model, form: &mut Form, saved: &mut Saved) {
             });
         }
         Some(list) if list.is_empty() => {
-            muted(ui, "No saved networks found. Connect the phone first.");
+            muted(ui, "No saved networks found. Connect first.");
         }
         Some(list) => {
             egui::ScrollArea::vertical()
@@ -317,7 +317,7 @@ fn by_hand(ui: &mut Ui, m: &mut Model, form: &mut Form, saved: &mut Saved) {
             ui.label("Fixed address");
             ui.add(
                 egui::TextEdit::singleline(&mut form.fixed)
-                    .hint_text("only if it never changes, e.g. 192.168.42.129:1080")
+                    .hint_text("a proxy server not at the gateway, e.g. 10.0.0.8:3128")
                     .desired_width(300.0),
             );
             ui.end_row();
@@ -374,7 +374,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 fn apply(m: &mut Model, form: &Form) -> Result<(), String> {
     let name = form.name.trim().to_owned();
     if name.is_empty() {
-        return Err("Give the phone proxy a name.".into());
+        return Err("Give the proxy a name.".into());
     }
     let taken = m
         .store
@@ -396,7 +396,7 @@ fn apply(m: &mut Model, form: &Form) -> Result<(), String> {
         )
     };
     if addr.is_none() && form.networks.is_empty() {
-        return Err("Tick the network the phone shares, or give a fixed address.".into());
+        return Err("Tick the connection that needs this proxy, or give a fixed address.".into());
     }
     let port = match addr {
         Some(a) => a.port(),

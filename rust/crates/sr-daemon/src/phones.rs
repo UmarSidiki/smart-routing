@@ -58,6 +58,9 @@ pub fn resolve_proxies(
                 .unwrap_or_else(|| link.name.clone())
         });
         let find = match (proxy.addr, adapter, network) {
+            // A fixed address tied to networks is reached over them only: while none is
+            // connected it waits, instead of being tried over another connection.
+            (Some(_), None, _) if !proxy.networks.is_empty() => ProxyFind::NoNetwork,
             (Some(addr), _, _) => ProxyFind::Fixed { addr },
             (None, None, _) | (None, _, None) => ProxyFind::NoNetwork,
             (None, Some(link), Some(network)) => {
@@ -233,5 +236,21 @@ mod tests {
         );
         assert!(matches!(find(&r), ProxyFind::Fixed { .. }));
         assert_eq!(r.proxies.len(), 1);
+    }
+
+    #[test]
+    fn a_fixed_address_on_a_network_goes_over_it_and_waits_for_it() {
+        let never = |_: &str, _: SocketAddr| unreachable!("a fixed address is not looked for");
+        let c = config(&["Pixel USB"], Some("10.9.9.9:3128"));
+        let away = resolve_proxies(&c, &[], &identity(), &never);
+        assert!(matches!(find(&away), ProxyFind::NoNetwork));
+        assert!(away.proxies.is_empty(), "not tried over another connection");
+        let here = resolve_proxies(&c, &[usb(Some("10.0.0.1"))], &identity(), &never);
+        assert!(matches!(find(&here), ProxyFind::Fixed { .. }));
+        assert_eq!(here.proxies[0].via.as_deref(), Some("usb0"));
+        assert!(
+            here.excluded.contains("usb0"),
+            "the network is kept for its proxy"
+        );
     }
 }

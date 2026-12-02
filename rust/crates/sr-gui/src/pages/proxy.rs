@@ -1,5 +1,5 @@
-//! Proxy: phone proxies that share a phone's mobile data, and the local proxy other apps can be
-//! pointed at.
+//! Proxy: connections that reach the internet only through a proxy (a phone's proxy app sharing
+//! its mobile data or VPN, an office proxy), and the optional local proxy apps can be pointed at.
 
 mod dialog;
 
@@ -33,7 +33,7 @@ pub fn show(ui: &mut Ui, m: &mut Model, st: &mut State) {
     title(
         ui,
         "Proxy",
-        "Use a phone's mobile data through a proxy app on the phone, and let other apps use Smart Routing.",
+        "Use a connection that only works through a proxy, such as a phone sharing its mobile data or its VPN with a proxy app.",
     );
     phones(ui, m, st);
     local(ui, m, st);
@@ -74,12 +74,12 @@ fn phones(ui: &mut Ui, m: &mut Model, st: &mut State) {
     let list = m.store.config.proxies.clone();
     section(
         ui,
-        "Phone proxies",
-        Some("A proxy app on the phone (SOCKS5 or HTTP) shares its mobile data as one more connection. Smart Routing finds it by itself whenever the phone is connected."),
+        "Connections through a proxy",
+        Some("Some connections give internet only through a proxy: a phone running a proxy app such as EasyProxy, which shares its mobile data or the VPN running on it, or a network with a proxy server. Add the proxy here and Smart Routing sends that connection's traffic through it, as one more connection next to the others. It finds the proxy by itself whenever the connection comes back."),
         |ui| {
             if list.is_empty() {
                 ui.add_space(4.0);
-                muted(ui, "No phone proxy yet. Start the proxy app on the phone, connect the phone, then add it.");
+                muted(ui, "No proxy yet. Start the proxy app on the phone (or note your network's proxy address), connect, then add it.");
                 ui.add_space(6.0);
             }
             for p in &list {
@@ -87,7 +87,7 @@ fn phones(ui: &mut Ui, m: &mut Model, st: &mut State) {
                 ui.add_space(6.0);
             }
             if ui
-                .add(primary_button(&format!("{}  Add a phone proxy", icons::PLUS)))
+                .add(primary_button(&format!("{}  Add a proxy", icons::PLUS)))
                 .clicked()
             {
                 open_add(m, st);
@@ -146,7 +146,7 @@ fn phone_card(ui: &mut Ui, m: &mut Model, st: &mut State, p: &ProxyConfig) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                 let mut on = enabled;
                 let r = toggle(ui, &mut on).on_hover_text(if on {
-                    "In use. Switch off to stop using it and share the phone's connection directly."
+                    "In use. Switch off to stop using it and share its connection directly."
                 } else {
                     "Off. Switch on to look for it and use it."
                 });
@@ -231,8 +231,8 @@ fn local(ui: &mut Ui, m: &mut Model, st: &mut State) {
     let running = m.backend.proxy_listen().map(str::to_owned);
     section(
         ui,
-        "Local proxy for apps",
-        Some("Point a browser or app at this address and its connections are spread over every connection. No admin rights needed."),
+        "Local proxy (optional)",
+        Some("A proxy on this computer, for one app at a time. You do not need it for the proxies above, and VPN mode or Route mode already covers every app. Use it to spread one browser or app over every connection without the background service or admin rights."),
         |ui| {
             ui.horizontal(|ui| {
                 let mut on = running.is_some();
