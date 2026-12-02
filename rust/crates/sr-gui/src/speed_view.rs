@@ -13,9 +13,11 @@ pub struct Target {
     pub route: Route,
 }
 
-/// Real adapters that carry traffic, then every phone proxy the service found, reached the way
-/// the service reaches it (over the phone's own adapter). Also returns, in words, the proxies
-/// that cannot be tested from the window.
+/// Every connected adapter, then every phone proxy the service found, reached the way the
+/// service reaches it (over the phone's own adapter). A found proxy is measured in place of its
+/// phone's adapter, since both are the same mobile data; a proxy that is not found leaves the
+/// adapter in, so the phone is still measured. Also returns, in words, the proxies that cannot be
+/// tested from the window.
 pub fn targets(snapshot: &Snapshot, config: &Config) -> (Vec<Target>, Vec<String>) {
     let mut out: Vec<Target> = crate::view::speedtest_names(snapshot)
         .into_iter()
@@ -25,6 +27,7 @@ pub fn targets(snapshot: &Snapshot, config: &Config) -> (Vec<Target>, Vec<String
         })
         .collect();
     let mut skipped = Vec::new();
+    let mut replaced = Vec::new();
     for status in &snapshot.proxies {
         let Some(proxy) = config.proxies.iter().find(|p| p.name == status.name) else {
             continue;
@@ -54,6 +57,9 @@ pub fn targets(snapshot: &Snapshot, config: &Config) -> (Vec<Target>, Vec<String
             }
             (None, _) => None,
         };
+        if let Some(adapter) = &interface {
+            replaced.push(adapter.clone());
+        }
         out.push(Target {
             name: proxy.name.clone(),
             route: Route {
@@ -62,6 +68,7 @@ pub fn targets(snapshot: &Snapshot, config: &Config) -> (Vec<Target>, Vec<String
             },
         });
     }
+    out.retain(|t| t.route.proxy.is_some() || !replaced.contains(&t.name));
     (out, skipped)
 }
 
@@ -100,13 +107,15 @@ mod tests {
 
     fn snapshot(proxies: Vec<ProxyStatus>) -> Snapshot {
         Snapshot {
-            interfaces: vec![Interface {
-                name: "wlan0".into(),
-                state: "UP".into(),
-                ipv4: vec!["192.168.1.2".into()],
-                candidate: true,
-                ..Interface::default()
-            }],
+            interfaces: ["wlan0", "usb0"]
+                .map(|name| Interface {
+                    name: name.into(),
+                    state: "UP".into(),
+                    ipv4: vec!["192.168.1.2".into()],
+                    candidate: true,
+                    ..Interface::default()
+                })
+                .into(),
             stats: Vec::<LinkSnapshot>::new(),
             proxies,
             ..Snapshot::default()
@@ -121,6 +130,7 @@ mod tests {
         };
         let (t, skipped) = targets(&snapshot(vec![found("My phone")]), &config);
         assert!(skipped.is_empty());
+        assert_eq!(t.len(), 2, "the proxy replaces the phone's adapter: {t:?}");
         assert_eq!(t[0].route, Route::adapter("wlan0"));
         assert_eq!(t[1].name, "My phone");
         assert_eq!(t[1].route.interface.as_deref(), Some("usb0"));
@@ -146,7 +156,8 @@ mod tests {
             &snapshot(vec![away, found("Off"), found("Locked")]),
             &config,
         );
-        assert_eq!(t.len(), 1, "only the adapter: {t:?}");
+        let names: Vec<&str> = t.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["wlan0", "usb0"], "the phone is measured directly");
         assert_eq!(skipped.len(), 1);
         assert!(skipped[0].starts_with("Locked: its password"));
     }

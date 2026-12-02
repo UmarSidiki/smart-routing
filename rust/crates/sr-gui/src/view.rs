@@ -1,6 +1,6 @@
 //! Pure presentation logic: wording and number formatting. No egui here, so it is unit tested.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 use sr_api::{LinkSnapshot, Snapshot};
 use sr_core::family::Family;
@@ -83,24 +83,21 @@ pub fn headline(stats: &[LinkSnapshot], error: Option<&str>, online: bool) -> He
     }
 }
 
-/// The real adapters a speed test can bind to. Phone proxies are not interfaces, and a link the
-/// probes have marked down has no internet to measure.
+/// The real adapters a speed test can bind to: every connected one, including those left out of
+/// sharing or kept for a phone proxy (they still reach the internet). Only a link the probes
+/// have found offline is skipped. Phone proxies are not adapters; `speed_view` adds them.
 pub fn speedtest_names(snapshot: &Snapshot) -> Vec<String> {
-    let known: HashMap<&str, (LinkState, bool)> = snapshot
+    let offline: HashSet<&str> = snapshot
         .stats
         .iter()
-        .filter(|s| s.present)
-        .map(|s| (s.name.as_str(), (s.state[Family::V4.idx()], s.usable)))
+        .filter(|s| s.present && s.state[Family::V4.idx()] == LinkState::Down)
+        .map(|s| s.name.as_str())
         .collect();
     snapshot
         .interfaces
         .iter()
         .filter(|i| i.candidate && i.is_up() && !i.ipv4.is_empty())
-        .filter(|i| {
-            known
-                .get(i.name.as_str())
-                .is_none_or(|(state, usable)| *usable && *state != LinkState::Down)
-        })
+        .filter(|i| !offline.contains(i.name.as_str()))
         .map(|i| i.name.clone())
         .collect()
 }
@@ -266,6 +263,24 @@ mod tests {
             ..Snapshot::default()
         };
         assert_eq!(speedtest_names(&snap), ["wlan0"]);
+    }
+
+    #[test]
+    fn a_connection_kept_for_a_phone_proxy_is_still_measured() {
+        let mut kept = stat("usb0", LinkState::Unknown);
+        kept.usable = false;
+        let snap = Snapshot {
+            interfaces: vec![sr_linux::model::Interface {
+                name: "usb0".into(),
+                state: "UP".into(),
+                ipv4: vec!["10.0.0.2".into()],
+                candidate: true,
+                ..sr_linux::model::Interface::default()
+            }],
+            stats: vec![kept],
+            ..Snapshot::default()
+        };
+        assert_eq!(speedtest_names(&snap), ["usb0"]);
     }
 
     #[test]

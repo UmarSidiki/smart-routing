@@ -46,6 +46,10 @@ pub struct Model {
     pub speed_live: crate::jobs::Live,
     /// Set to end a running speed test.
     pub speed_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Connections the person untick on the Speed test page, by name.
+    pub speed_left_out: std::collections::HashSet<String>,
+    /// What the running (or last) speed test measures, in order.
+    pub speed_names: Vec<String>,
     pub health: Shared<Health>,
     pub fix: Shared<String>,
     pub phones: Shared<Vec<sr_proxy::discover::Found>>,
@@ -83,6 +87,8 @@ impl Model {
             speed: Shared::default(),
             speed_live: crate::jobs::Live::default(),
             speed_stop: std::sync::Arc::default(),
+            speed_left_out: std::collections::HashSet::new(),
+            speed_names: Vec::new(),
             health: Shared::default(),
             fix: Shared::default(),
             phones: Shared::default(),

@@ -28,6 +28,8 @@ struct Editing {
     adapter: String,
     name: String,
     link: LinkConfig,
+    /// The Share choice: 0 is Auto (balance by measured speed), else 1× to 5×.
+    share: u8,
 }
 
 pub fn show(ui: &mut Ui, m: &mut Model, st: &mut State) {
@@ -398,11 +400,17 @@ fn connection(
                     .link_for(s.network.as_deref(), &s.name)
                     .cloned()
                     .unwrap_or_default();
+                let share = if m.store.config.auto_weights {
+                    0
+                } else {
+                    link.share.clamp(1, 5) as u8
+                };
                 st.editing = Some(Editing {
                     name: link.name.clone().unwrap_or_default(),
                     adapter: s.name.clone(),
                     key,
                     link,
+                    share,
                 });
             }
             muted(
@@ -465,23 +473,22 @@ fn editor(ui: &mut Ui, m: &mut Model, st: &mut State) {
 
                 ui.label("Share");
                 ui.vertical(|ui| {
-                    if ed.link.share == 0 {
-                        ed.link.share = 1;
-                    }
-                    ui.add_enabled_ui(!auto, |ui| {
-                        segmented(
-                            ui,
-                            &mut ed.link.share,
-                            &[(1, "1×"), (2, "2×"), (3, "3×"), (4, "4×"), (5, "5×")],
-                        );
-                    });
-                    if auto {
-                        ui.label(
-                            RichText::new("Measured speed decides while that is on in Settings.")
-                                .small()
-                                .color(theme::muted()),
-                        );
-                    }
+                    segmented(
+                        ui,
+                        &mut ed.share,
+                        &[
+                            (0, "Auto"),
+                            (1, "1×"),
+                            (2, "2×"),
+                            (3, "3×"),
+                            (4, "4×"),
+                            (5, "5×"),
+                        ],
+                    );
+                    let note = share_note(ed.share, auto);
+                    ui.add(
+                        egui::Label::new(RichText::new(note).small().color(theme::muted())).wrap(),
+                    );
                 });
                 ui.end_row();
 
@@ -561,11 +568,28 @@ fn editor(ui: &mut Ui, m: &mut Model, st: &mut State) {
     if save {
         let name = ed.name.trim();
         ed.link.name = (!name.is_empty() && name != ed.adapter).then(|| name.to_owned());
+        // Auto and shares are one choice for all connections: picking a share here switches
+        // balancing to shares, and Auto switches it back.
+        if ed.share == 0 {
+            m.store.config.auto_weights = true;
+        } else {
+            ed.link.share = u32::from(ed.share);
+            m.store.config.auto_weights = false;
+        }
         m.store.config.links.insert(ed.key.clone(), ed.link.clone());
         m.store.save();
     }
     if close {
         st.editing = None;
+    }
+}
+
+/// What the Share choice does, given whether balancing follows measured speed now.
+fn share_note(choice: u8, auto_now: bool) -> &'static str {
+    match (choice, auto_now) {
+        (0, _) => "Auto: faster connections get more, measured as you use them. Applies to every connection.",
+        (_, true) => "Saving switches every connection from Auto to the shares you set.",
+        (_, false) => "A 2× connection gets twice as many new connections as a 1× one.",
     }
 }
 

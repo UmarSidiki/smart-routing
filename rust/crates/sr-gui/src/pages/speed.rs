@@ -122,7 +122,17 @@ pub fn show(ui: &mut Ui, m: &mut Model) {
     let job = jobs::get(&m.speed);
     let running = matches!(job, Job::Running(_));
     let (targets, skipped) = m.speed_targets();
-    let names: Vec<String> = targets.iter().map(|t| t.name.clone()).collect();
+    let chosen: Vec<_> = targets
+        .iter()
+        .filter(|t| !m.speed_left_out.contains(&t.name))
+        .cloned()
+        .collect();
+    // A running test keeps the list it started with, whatever is ticked meanwhile.
+    let names: Vec<String> = if running {
+        m.speed_names.clone()
+    } else {
+        chosen.iter().map(|t| t.name.clone()).collect()
+    };
     let phases = phases(m, &job, &names);
     let started = running || matches!(job, Job::Done(_));
     card(ui, |ui| {
@@ -150,16 +160,20 @@ pub fn show(ui: &mut Ui, m: &mut Model) {
                     };
                     // Demo mode never touches the network.
                     let demo = m.is_demo();
-                    let r = ui.add_enabled(!demo, button);
+                    let none = chosen.is_empty() && !targets.is_empty();
+                    let r = ui.add_enabled(!demo && !none, button);
                     if demo {
                         r.on_disabled_hover_text("Not in demo mode: it would use your network.");
+                    } else if none {
+                        r.on_disabled_hover_text("Tick at least one connection below.");
                     } else if r.clicked() {
+                        m.speed_names = chosen.iter().map(|t| t.name.clone()).collect();
                         jobs::start_speedtest(
                             m.ctx.clone(),
                             &m.speed,
                             &m.speed_live,
                             &m.speed_stop,
-                            targets.clone(),
+                            chosen.clone(),
                         );
                     }
                 }
@@ -168,6 +182,9 @@ pub fn show(ui: &mut Ui, m: &mut Model) {
         if running {
             ui.add_space(6.0);
             progress(ui, &phases);
+        } else if !targets.is_empty() {
+            ui.add_space(6.0);
+            chooser(ui, m, &targets);
         }
         if let Job::Failed(e) = &job {
             ui.add_space(6.0);
@@ -198,6 +215,30 @@ pub fn show(ui: &mut Ui, m: &mut Model) {
         ui.add_space(8.0);
         use_results(ui, m, report);
     }
+}
+
+/// A tick box per connection, to leave some out of the next test (a phone on a small data plan,
+/// say). Every connection is ticked until the person unticks it.
+fn chooser(ui: &mut Ui, m: &mut Model, targets: &[crate::speed_view::Target]) {
+    ui.horizontal_wrapped(|ui| {
+        muted(ui, "Test:");
+        for t in targets {
+            let (label, _) = look(m, &t.name);
+            let label = if t.route.proxy.is_some() && !label.to_lowercase().contains("proxy") {
+                format!("{label} (proxy)")
+            } else {
+                label
+            };
+            let mut on = !m.speed_left_out.contains(&t.name);
+            if ui.checkbox(&mut on, label).changed() {
+                if on {
+                    m.speed_left_out.remove(&t.name);
+                } else {
+                    m.speed_left_out.insert(t.name.clone());
+                }
+            }
+        }
+    });
 }
 
 /// The big number: the live speed while testing, the combined result when done.
