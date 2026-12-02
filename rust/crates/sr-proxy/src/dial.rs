@@ -160,7 +160,15 @@ mod tests {
             kind: ProxyKind::Socks5,
             addr: proxy_addr,
             auth: None,
-            via: Some("lo".into()),
+            // The loopback adapter is `lo0` on macOS.
+            via: Some(
+                if cfg!(target_os = "macos") {
+                    "lo0"
+                } else {
+                    "lo"
+                }
+                .into(),
+            ),
         };
         let table = upstream_table([]);
         let d = PlatformDialer::new(Arc::new(Pinned::new(sr_platform::host())), table.clone());
