@@ -1,6 +1,6 @@
 # Packaging
 
-`./scripts/package-linux.sh` builds `.deb`, `.rpm`, Arch `.pkg.tar.zst` (with [nfpm](https://nfpm.goreleaser.com)), an AppImage (with [appimagetool](https://github.com/AppImage/appimagetool)) and a `.tar.gz` into `dist/`. The files it ships are in `packaging/linux/`; a test keeps the unit and desktop entry identical to what `sr install` writes. The **Linux packages** workflow runs it on Ubuntu 22.04 for x86_64 and aarch64 (glibc 2.35 or newer) and, for a `v*` tag, publishes a GitHub release with SHA-256 checksums. This page records what a package must do.
+`./scripts/package-linux.sh` builds `.deb`, `.rpm`, Arch `.pkg.tar.zst` (with [nfpm](https://nfpm.goreleaser.com)), an AppImage (with [appimagetool](https://github.com/AppImage/appimagetool)) and a `.tar.gz` into `dist/`. The files it ships are in `packaging/linux/`; a test keeps the unit and desktop entry identical to what `sr install` writes. The **Linux packages** workflow runs it on Ubuntu 22.04 for x86_64 and aarch64 (glibc 2.35 or newer) and publishes a GitHub release with SHA-256 checksums on every push to `main`, tagged `v<version>-<build>` (version from `rust/crates/sr-cli/Cargo.toml`, build number from the run, so each package upgrades the last). This page records what a package must do.
 
 ## What a package contains
 
@@ -37,4 +37,4 @@ themselves and let the distro enable the unit. The unit's sandbox expects
 
 1. `./scripts/test.sh` is green.
 2. Changelog "Unreleased" is renamed to the version and date.
-3. Push a tag `vX.Y.Z`; the **Linux packages** workflow builds every package and publishes the release with checksums.
+3. Bump `version` in the crates' `Cargo.toml` and push to `main`; the **Linux packages** workflow builds every package and publishes the release with checksums.

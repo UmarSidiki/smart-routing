@@ -3,7 +3,7 @@
 # appimagetool) and a plain .tar.gz. A tool that is missing is skipped with a note.
 #
 #   ./scripts/package-linux.sh            # version from rust/crates/sr-cli/Cargo.toml
-#   VERSION=1.2.3 ./scripts/package-linux.sh
+#   VERSION=1.2.3 RELEASE=7 ./scripts/package-linux.sh   # RELEASE: build number, default 1
 #   BIN_DIR=path/to/release ./scripts/package-linux.sh   # package binaries already built
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -11,6 +11,7 @@ cd "$ROOT"
 
 VERSION="${VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' rust/crates/sr-cli/Cargo.toml | head -n1)}"
 VERSION="${VERSION#v}"
+RELEASE="${RELEASE:-1}"
 case "$(uname -m)" in
     x86_64) ARCH=amd64 APPIMAGE_ARCH=x86_64 ;;
     aarch64 | arm64) ARCH=arm64 APPIMAGE_ARCH=aarch64 ;;
@@ -26,7 +27,7 @@ STAGE="$DIST/stage"
 rm -rf "$DIST"
 mkdir -p "$STAGE"
 install -m 755 "$BIN_DIR/sr" "$BIN_DIR/smart-routing-gui" "$STAGE/"
-export ARCH VERSION
+export ARCH VERSION RELEASE
 
 # Distro packages.
 if command -v nfpm >/dev/null; then
@@ -47,14 +48,14 @@ if command -v appimagetool >/dev/null; then
     install -m 644 rust/crates/sr-gui/assets/logo.png "$app/smart-routing.png"
     ln -s smart-routing.png "$app/.DirIcon"
     ARCH="$APPIMAGE_ARCH" appimagetool --no-appstream "$app" \
-        "$DIST/Smart_Routing-$VERSION-$APPIMAGE_ARCH.AppImage"
+        "$DIST/Smart_Routing-$VERSION-$RELEASE-$APPIMAGE_ARCH.AppImage"
     rm -rf "$app"
 else
     echo "appimagetool not found (https://github.com/AppImage/appimagetool): skipping the AppImage." >&2
 fi
 
 # Plain archive: the programs plus the files `sr install` would write, for any distro.
-tarname="smart-routing-$VERSION-linux-$APPIMAGE_ARCH"
+tarname="smart-routing-$VERSION-$RELEASE-linux-$APPIMAGE_ARCH"
 tardir="$DIST/$tarname"
 mkdir -p "$tardir"
 install -m 755 "$STAGE/sr" "$STAGE/smart-routing-gui" "$tardir/"

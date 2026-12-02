@@ -1,8 +1,9 @@
-# Packages for Linux, built by scripts/package-linux.sh (nfpm reads ARCH and VERSION; paths are from the repo root).
+# Packages for Linux, built by scripts/package-linux.sh (nfpm reads ARCH, VERSION and RELEASE; paths are from the repo root).
 name: smart-routing
 arch: ${ARCH}
 platform: linux
 version: ${VERSION}
+release: ${RELEASE}
 section: net
 priority: optional
 maintainer: Smart Routing <https://github.com/UmarSidiki/smart-routing>
