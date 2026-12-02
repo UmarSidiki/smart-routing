@@ -35,10 +35,18 @@ journalctl -u smart-routing -n 100 --no-pager
 
 ## My browser download is not faster
 
-Each connection stays on one connection; many connections together use all links. In VPN mode
-every app is covered automatically. With the local proxy, point the browser at
-`127.0.0.1:1080`. For one big file use `sr download URL`, which splits it across links. If a site
-answers 403 or 429, lower the number of links with `--links`.
+A browser downloads a file over one network connection, and one network connection always
+stays on one of your links: splitting it would need a server at the other end. Many connections
+together (pages, apps, several downloads) use all links. In VPN mode every app is covered
+automatically; with the local proxy, point the browser at `127.0.0.1:1080`.
+
+To make one big download faster:
+
+- In Chrome, Edge or Brave, open `chrome://flags/#enable-parallel-downloading` (`edge://` or
+  `brave://`), set it to Enabled and relaunch. A large download then opens several connections,
+  and VPN mode spreads them across links.
+- Or use `sr download URL`, which fetches parts of the file over every link. If a site answers
+  403 or 429, lower the number of links with `--links`.
 
 ## The proxy will not start
 

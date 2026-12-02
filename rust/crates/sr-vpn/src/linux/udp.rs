@@ -28,7 +28,11 @@ pub async fn flow(mut app: IpStackUdpStream, options: Arc<Options>) {
     let Some((lease, link, socket)) = pick(&options, remote, app_port, rule.as_ref()) else {
         return;
     };
-    lock(&options.scheduler).track_udp(lease.slot, app_port);
+    // DNS, NTP, QUIC (web pages) and mDNS are not games; only other UDP pins an app for game mode.
+    let game_like = !matches!(remote.port(), 53 | 123 | 443 | 5353);
+    if game_like {
+        lock(&options.scheduler).track_udp(lease.slot, app_port);
+    }
     let idle = if remote.port() == 53 { IDLE_DNS } else { IDLE };
     let timer = tokio::time::sleep(idle);
     tokio::pin!(timer);
@@ -61,7 +65,9 @@ pub async fn flow(mut app: IpStackUdpStream, options: Arc<Options>) {
             },
         }
     }
-    lock(&options.scheduler).untrack_udp(app_port);
+    if game_like {
+        lock(&options.scheduler).untrack_udp(app_port);
+    }
     release(&options.scheduler, lease);
 }
 

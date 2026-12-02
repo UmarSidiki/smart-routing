@@ -169,6 +169,8 @@ echo "        8 downloads: $(mbit "$secs" "$bytes") Mbit/s, eth1 $((a >> 20)) Mi
 check "all 8 downloads finished" test "$bytes" -eq $((8 * (24 << 20)))
 check "both uplinks carry downloads" spread "$a" "$b"
 check "more than one uplink's speed in total" test "$(mbit "$secs" "$bytes")" -gt 50
+check "ping through VPN mode reaches a real host" ping -c 2 -W 3 203.0.113.10
+check "ping to an address nobody has gets no answer" bash -c '! ping -c 2 -W 2 203.0.113.99'
 stop_daemon KILL
 check "a crash takes sr0 and its routes away" wait_for 5 vpn_gone
 "$SR" cleanup >/dev/null 2>&1 || true

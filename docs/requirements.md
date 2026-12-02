@@ -16,7 +16,7 @@ What Smart Routing must do, and whether it does. "Tested" means unit or integrat
 | 8 | A single large download uses every link | done (`sr download` on the command line; the window has no Download page), tested |
 | 9 | Local SOCKS5 and HTTP CONNECT proxy, no root | done, tested end to end on loopback |
 | 10 | Phone as a proxy link, with cool-down | done, tested |
-| 11 | Game mode (UDP stays on one link) | done, tested |
+| 11 | Game mode: new flows avoid a link carrying a game or call (VPN mode; DNS, NTP, QUIC and mDNS do not count) | done, tested |
 | 12 | Health checks and a masked support report | done, tested |
 | 13 | Alerts and an activity list | done; alerts on Linux and macOS only |
 | 14 | A professional window: light and dark, plain words, status never by color alone | done; contrast test in CI, old screenshots |

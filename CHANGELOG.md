@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Ping in VPN mode goes out a real link and is answered only when the internet answers; before, it was answered on this computer and always looked fine.
+- Game mode ignores DNS, NTP, QUIC and mDNS, so browsing no longer pins an app to one link as if it were a game.
+- `./scripts/install.sh` installs system-wide on Linux (`sudo sr install`) and removes older copies in `~/.local/bin`, which came first on PATH and kept an outdated version running.
+- Home explains why one download stays on one link and how to make big downloads use every link; Health names each fix on its button.
 - Window redesign: nothing changes size or moves when hovered (egui's hover growth is off and every state keeps one border width); pages use the whole window up to a comfortable width, connection cards flow into one, two or three columns, and below 980 px the sidebar shows icons only. Light mode gets the same type sizes as dark mode (they were egui's small defaults).
 - Home has the sharing switch (Off, Route mode, VPN mode) in its first card, compact connection cards with a kind icon, status word, speeds and allowance, and an editor for name, colour, use, share, speed cap and data allowance.
 - Apps lists the apps installed on this computer (from their `.desktop` files, with their icons when a PNG exists) with search; picking one opens its rule with a tick box per connection, a backup and a cap. A program started from a terminal can be added by name, and rules match it by its executable.

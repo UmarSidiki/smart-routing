@@ -17,8 +17,8 @@ On Linux the installer names the right package command if `ip` is missing: `sudo
 ```bash
 git clone https://github.com/UmarSidiki/smart-routing.git
 cd smart-routing
-./scripts/install.sh              # builds in release mode, copies sr and smart-routing-gui to ~/.local/bin
-sudo ~/.local/bin/sr install      # installs the background service
+./scripts/install.sh              # builds in release mode; on Linux runs `sudo sr install`
+                                  # and removes older copies from ~/.local/bin
 ```
 
 `sr install` places these files, then runs `systemctl daemon-reload` and `systemctl enable --now smart-routing.service`:
@@ -58,8 +58,7 @@ file without `mode` starts in VPN mode on Linux and route mode elsewhere. The fo
 
 ```bash
 git pull
-./scripts/install.sh
-sudo ~/.local/bin/sr install      # replaces the program, keeps your config
+./scripts/install.sh              # replaces the program and restarts the service, keeps your config
 sudo systemctl restart smart-routing
 ```
 
@@ -68,7 +67,7 @@ sudo systemctl restart smart-routing
 ```bash
 sudo sr cleanup                   # remove our routes, sr0 and IPv6 blocks now
 sudo sr uninstall                 # removes the program, the unit, the menu entry and the users file; keeps the config
-./scripts/uninstall.sh            # removes the copies in ~/.local/bin
+./scripts/uninstall.sh            # removes any copies in ~/.local/bin (macOS, Windows, older installs)
 ```
 
 Stopping the service runs `sr cleanup` through `ExecStopPost`, so routes return to normal

@@ -26,7 +26,8 @@ Plug in Ethernet, join Wi-Fi, tether a phone. Smart Routing spreads your interne
 - **A local proxy** (SOCKS5 and HTTP CONNECT on one port) that sends every new connection out through the link the scheduler picks. This is also how it works on macOS and Windows.
 - **A multi-link downloader** that fetches one file over every connection at once, so a single big download is faster too.
 - **Phone proxies.** A SOCKS5 or HTTP proxy app on a phone becomes one more link.
-- **Game mode,** which keeps one game's UDP traffic on one connection.
+- **Game mode** (VPN mode): while a game or call runs on one connection, new connections use the others.
+- **One download is one connection.** Without a server in the middle a single connection never spans links. Many connections at once use them all; for one big file use `sr download URL`, or enable parallel downloading in Chromium browsers (`chrome://flags/#enable-parallel-downloading`).
 - **Health and support report.** Checks with a fix for each, and a report with IP and MAC addresses masked.
 - **Alerts and Activity.** Desktop notifications when a connection drops, returns or cools down, and the same events listed in the app.
 - **Light and dark.** Paper-white light mode and carbon dark mode, or follow your desktop.
@@ -35,7 +36,7 @@ Plug in Ethernet, join Wi-Fi, tether a phone. Smart Routing spreads your interne
 
 On Linux the engine runs in the background service and offers three sharing modes:
 
-- **VPN mode** adds a virtual adapter (`sr0`) with `/1` routes, so every app goes through it without any change to the app. The engine ends each app connection locally and re-dials it over the connection the scheduler picks. No server, no account. It balances IPv6 when every connection has it, answers ping, keeps a game's UDP on one link, and steps aside when only one connection works.
+- **VPN mode** adds a virtual adapter (`sr0`) with `/1` routes, so every app goes through it without any change to the app. The engine ends each app connection locally and re-dials it over the connection the scheduler picks. No server, no account. It balances IPv6 when every connection has it, relays ping over a real link (so it fails honestly when the internet is down), keeps a game's UDP on one link, and steps aside when only one connection works.
 - **Route mode** writes one weighted default route; the kernel spreads new flows over the connections. It is lighter, but cannot carry app rules or speed caps, and only works with kernel multipath.
 - **Off** removes Smart Routing's routes and leaves normal routing alone.
 
@@ -50,8 +51,7 @@ You need [Rust](https://rustup.rs) 1.83 or newer and, on Linux, `ip` (iproute2).
 ```bash
 git clone https://github.com/UmarSidiki/smart-routing.git
 cd smart-routing
-./scripts/install.sh        # builds, installs sr and smart-routing-gui into ~/.local/bin
-sudo ~/.local/bin/sr install   # Linux: places the program, enables the background service
+./scripts/install.sh        # builds, then on Linux runs `sudo sr install` (program + background service)
 ```
 
 Packages for AUR, `.deb`, `.rpm` and Flatpak are not available yet; see [Packaging](docs/packaging.md). More detail, update and removal are in [Installation](docs/installation.md).

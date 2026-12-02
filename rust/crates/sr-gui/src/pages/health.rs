@@ -97,10 +97,9 @@ pub fn show(ui: &mut Ui, m: &mut Model, st: &mut State) {
                 });
                 if let Some(action) = c.action {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add(primary_button("Fix automatically")).clicked() {
+                        if ui.add(primary_button(action.label())).clicked() {
                             jobs::start_fixes(m.ctx.clone(), vec![action], &m.fix, &m.health);
                         }
-                        muted(ui, action.label());
                     });
                 }
             });

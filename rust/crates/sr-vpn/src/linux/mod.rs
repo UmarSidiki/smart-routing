@@ -204,7 +204,9 @@ async fn run(options: Arc<Options>, stop: Arc<AtomicBool>) -> Result<(), String>
             Ok(IpStackStream::Udp(udp)) => {
                 tokio::spawn(udp::flow(udp, Arc::clone(&options)));
             }
-            Ok(IpStackStream::UnknownTransport(mut unknown)) => icmp::answer(&mut unknown),
+            Ok(IpStackStream::UnknownTransport(unknown)) => {
+                icmp::relay(unknown, Arc::clone(&options));
+            }
             Ok(IpStackStream::UnknownNetwork(_)) => {}
             Err(_) => break,
         }

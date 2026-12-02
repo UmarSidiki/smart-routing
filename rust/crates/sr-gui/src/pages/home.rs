@@ -126,6 +126,20 @@ fn hero(ui: &mut Ui, m: &mut Model, snap: &Snapshot, stats: &[LinkSnapshot]) {
             });
         }
         ui.label(RichText::new(mode_help(mode)).small().color(theme::muted()));
+        egui::CollapsingHeader::new(
+            RichText::new("Why is one download not faster?").small(),
+        )
+        .id_salt("one-download")
+        .show(ui, |ui| {
+            muted(
+                ui,
+                "One download is one connection, and one connection always uses one link: splitting it would need a server in the middle. Many downloads, pages and apps at once use every link.",
+            );
+            muted(
+                ui,
+                "In Chrome, Edge or Brave, open chrome://flags/#enable-parallel-downloading (edge:// or brave://), enable it and relaunch: a big download then opens several connections, and VPN mode spreads them. For any file, `sr download URL` fetches it over every link.",
+            );
+        });
         if wanted != mode {
             m.set_mode(wanted);
         }
