@@ -154,6 +154,9 @@ mod tests {
             let mut r = [0u8; 10];
             s.read_exact(&mut r).unwrap();
             s.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).unwrap();
+            // Stay open until the client hangs up: closing at once can reset the connection
+            // on Windows before the client has read the reply.
+            let _ = s.read(&mut [0u8; 1]);
         });
         let up = Upstream {
             name: "phone".into(),
@@ -182,13 +185,13 @@ mod tests {
             "not configured yet"
         );
         set_upstreams(&table, [up]);
-        assert!(d
-            .dial(
-                "phone",
-                "9.9.9.9:443".parse().unwrap(),
-                Duration::from_secs(2)
-            )
-            .is_ok());
+        if let Err(e) = d.dial(
+            "phone",
+            "9.9.9.9:443".parse().unwrap(),
+            Duration::from_secs(2),
+        ) {
+            panic!("dial through the upstream failed: {e}");
+        }
         assert!(d
             .dial(
                 "no-such-link",
