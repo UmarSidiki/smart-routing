@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- CI uses the Node 24 releases of the GitHub actions (checkout v7, upload-artifact v7, download-artifact v8); Node 20 actions are deprecated on GitHub's runners.
 - Windows builds again: the control socket and service loop, which run on Linux only, are no longer compiled elsewhere, and the downloader skips binding to an adapter on Windows (reqwest cannot). CI checks macOS on `macos-15-intel`: GitHub's Apple Silicon runners were short of capacity and jobs were cancelled unassigned.
 - Linux packages: `scripts/package-linux.sh` and a release workflow build `.deb`, `.rpm`, Arch `.pkg.tar.zst`, AppImage and `.tar.gz` for x86_64 and aarch64 and publish them as a GitHub release on every push to `main` (`v<version>-<build>`). The packages install to `/usr/bin` and enable the service.
 - `./scripts/install.sh` also removes the menu entry an older version left in `~/.local/share/applications`. It hid the system entry and pointed at the removed `~/.local/bin/smart-routing-gui`, so opening the app failed with "Could not find the program".

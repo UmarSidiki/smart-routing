@@ -141,10 +141,10 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn a_link_named_after_an_upstream_goes_through_it_once_added() {
+    /// A one-shot SOCKS5 proxy on loopback that accepts any CONNECT.
+    fn fake_socks5() -> SocketAddr {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let proxy_addr = l.local_addr().unwrap();
+        let addr = l.local_addr().unwrap();
         std::thread::spawn(move || {
             use std::io::{Read, Write};
             let (mut s, _) = l.accept().unwrap();
@@ -154,50 +154,61 @@ mod tests {
             let mut r = [0u8; 10];
             s.read_exact(&mut r).unwrap();
             s.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).unwrap();
-            // Stay open until the client hangs up: closing at once can reset the connection
-            // on Windows before the client has read the reply.
+            // Stay open until the client hangs up, as a real proxy would.
             let _ = s.read(&mut [0u8; 1]);
         });
-        let up = Upstream {
+        addr
+    }
+
+    fn upstream(addr: SocketAddr, via: Option<&str>) -> Upstream {
+        Upstream {
             name: "phone".into(),
             kind: ProxyKind::Socks5,
-            addr: proxy_addr,
+            addr,
             auth: None,
-            // The loopback adapter is `lo0` on macOS.
-            via: Some(
-                if cfg!(target_os = "macos") {
-                    "lo0"
-                } else {
-                    "lo"
-                }
-                .into(),
-            ),
-        };
+            via: via.map(Into::into),
+        }
+    }
+
+    fn dialer(table: &UpstreamTable) -> PlatformDialer {
+        PlatformDialer::new(Arc::new(Pinned::new(sr_platform::host())), table.clone())
+    }
+
+    fn target() -> SocketAddr {
+        "9.9.9.9:443".parse().unwrap()
+    }
+
+    /// No adapter names here: this is about the table, and it runs the same on every OS.
+    #[test]
+    fn a_link_named_after_an_upstream_goes_through_it_once_added() {
         let table = upstream_table([]);
-        let d = PlatformDialer::new(Arc::new(Pinned::new(sr_platform::host())), table.clone());
+        let d = dialer(&table);
         assert!(
-            d.dial(
-                "phone",
-                "9.9.9.9:443".parse().unwrap(),
-                Duration::from_secs(1)
-            )
-            .is_err(),
+            d.dial("phone", target(), Duration::from_secs(1)).is_err(),
             "not configured yet"
         );
-        set_upstreams(&table, [up]);
-        if let Err(e) = d.dial(
-            "phone",
-            "9.9.9.9:443".parse().unwrap(),
-            Duration::from_secs(2),
-        ) {
+        set_upstreams(&table, [upstream(fake_socks5(), None)]);
+        if let Err(e) = d.dial("phone", target(), Duration::from_secs(2)) {
             panic!("dial through the upstream failed: {e}");
         }
         assert!(d
-            .dial(
-                "no-such-link",
-                "9.9.9.9:443".parse().unwrap(),
-                Duration::from_secs(1)
-            )
+            .dial("no-such-link", target(), Duration::from_secs(1))
             .is_err());
+    }
+
+    /// The hop to the proxy pinned to an adapter (VPN mode). Pinning by adapter is a Linux and
+    /// macOS feature (`SO_BINDTODEVICE` / `IP_BOUND_IF`), and so is a loopback with a fixed name.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn the_hop_to_an_upstream_can_be_pinned_to_an_adapter() {
+        let lo = if cfg!(target_os = "macos") {
+            "lo0"
+        } else {
+            "lo"
+        };
+        let table = upstream_table([upstream(fake_socks5(), Some(lo))]);
+        if let Err(e) = dialer(&table).dial("phone", target(), Duration::from_secs(2)) {
+            panic!("dial through the upstream via {lo} failed: {e}");
+        }
     }
 }

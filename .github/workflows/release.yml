@@ -35,7 +35,7 @@ jobs:
     # The oldest supported Ubuntu, so the programs run on any distro with glibc 2.35 or newer.
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -62,7 +62,7 @@ jobs:
         run: |
           dpkg-deb --contents dist/*.deb | tee /dev/stderr | grep -q './usr/bin/smart-routing-gui'
           dpkg-deb --contents dist/*.deb | grep -q './usr/lib/systemd/system/smart-routing.service'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-${{ matrix.arch }}
           path: dist/*
@@ -74,8 +74,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
