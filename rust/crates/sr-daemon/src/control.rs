@@ -4,7 +4,7 @@
 //! socket itself, never from the message.
 
 use std::fs;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -25,6 +25,8 @@ use crate::engine::Engine;
 use crate::usage;
 
 pub const SOCKET: &str = sr_api::DEFAULT_SOCKET;
+/// A client that sends nothing is let go after this long.
+const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
 pub const USERS: &str = "/etc/smart-routing/users";
 
 #[derive(Default)]
@@ -98,14 +100,23 @@ impl Control {
 
     fn handle(&self, mut stream: UnixStream) {
         let uid = peer_uid(&stream);
+        // Any local user may connect, so a silent client or an endless line must not hold the
+        // service: reads time out, and a line longer than `MAX_LINE` ends the connection.
+        let _ = stream.set_read_timeout(Some(CLIENT_TIMEOUT));
+        let _ = stream.set_write_timeout(Some(CLIENT_TIMEOUT));
         let Ok(copy) = stream.try_clone() else {
             return;
         };
         let mut reader = BufReader::new(copy);
         loop {
             let mut line = String::new();
-            match reader.read_line(&mut line) {
+            match reader
+                .by_ref()
+                .take(sr_api::MAX_LINE as u64)
+                .read_line(&mut line)
+            {
                 Ok(0) => return,
+                Ok(_) if !line.ends_with('\n') => return,
                 Ok(_) => {}
                 Err(_) => return,
             }

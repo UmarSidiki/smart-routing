@@ -20,6 +20,7 @@ sr-dl = { path = "../sr-dl" }
 sr-proxy = { path = "../sr-proxy" }
 sr-diag = { path = "../sr-diag" }
 sr-api = { path = "../sr-api" }
+sr-apps = { path = "../sr-apps" }
 eframe = "0.38"
 image = { version = "0.25", default-features = false, features = ["png"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

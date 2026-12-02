@@ -44,6 +44,7 @@ pub fn resolve(
         .filter(|r| !r.id.is_empty())
         .map(|r| AppChoice {
             id: r.id.clone(),
+            exe: r.exe.clone(),
             name: r.id.clone(),
             allowed: r
                 .connections
@@ -76,6 +77,7 @@ mod tests {
     fn rule(id: &str, connections: &[&str], backup: Option<&str>) -> AppRule {
         AppRule {
             id: id.into(),
+            exe: None,
             connections: connections.iter().map(|s| (*s).to_owned()).collect(),
             backup: backup.map(Into::into),
             limit_mbit: 0.0,

@@ -114,11 +114,8 @@ pub fn resolve_proxies(
         if let (Some(link), false) = (adapter, proxy.networks.is_empty()) {
             // A trusted proxy network carries only traffic to the proxy, also while the proxy
             // app is not answering: otherwise the tether would flip into sharing and back.
+            // (The window says "Kept for …" on that connection; it is not a warning.)
             excluded.insert(link.name.clone());
-            notes.push(format!(
-                "{} is kept for the phone proxy {}.",
-                link.name, proxy.name
-            ));
         }
         let addr = match proxy.addr {
             Some(addr) => Some(addr),

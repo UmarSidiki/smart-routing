@@ -24,6 +24,8 @@ pub const MTU: u16 = 9000;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AppChoice {
     pub id: String,
+    /// The program's file name, when the rule knows it.
+    pub exe: Option<String>,
     pub name: String,
     /// Adapter or proxy names; empty means every connection.
     pub allowed: Vec<String>,
@@ -61,6 +63,9 @@ pub fn choose(rules: &[AppChoice], seen: &Seen) -> Option<AppChoice> {
             r.id == seen.id
                 || r.id.eq_ignore_ascii_case(&seen.name)
                 || r.id.eq_ignore_ascii_case(&seen.exe)
+                || r.exe
+                    .as_deref()
+                    .is_some_and(|e| !seen.exe.is_empty() && e.eq_ignore_ascii_case(&seen.exe))
         })
         .map(|r| AppChoice {
             name: seen.name.clone(),
@@ -173,6 +178,7 @@ mod tests {
     fn a_rule_matches_by_id_or_display_name_and_keeps_the_name_seen() {
         let rules = vec![AppChoice {
             id: "firefox".into(),
+            exe: None,
             name: "firefox".into(),
             allowed: vec!["wlan0".into()],
             backup: Some("usb0".into()),

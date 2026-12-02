@@ -4,7 +4,6 @@ use std::collections::{HashMap, VecDeque};
 
 use eframe::egui;
 use sr_api::Snapshot;
-use sr_linux::model::Interface;
 
 use crate::backend::Backend;
 use crate::events::Feed;
@@ -195,16 +194,29 @@ impl Model {
         self.demo
     }
 
-    pub fn series(&self, name: &str) -> Option<&Series> {
-        self.history.get(name)
+    /// The sharing mode now: what the service reports, else the config.
+    pub fn mode(&self) -> sr_config::SharingMode {
+        self.snapshot
+            .as_ref()
+            .filter(|s| s.service)
+            .map_or(self.store.config.mode, |s| s.mode)
     }
 
-    pub fn interface(&self, name: &str) -> Option<&Interface> {
-        self.snapshot
-            .as_ref()?
-            .interfaces
-            .iter()
-            .find(|i| i.name == name)
+    /// Switch Off, Route or VPN. The service saves it itself; without one the config is saved here.
+    pub fn set_mode(&mut self, mode: sr_config::SharingMode) {
+        match self.backend.set_mode(mode) {
+            Ok(saved) => {
+                self.store.config.mode = mode;
+                if !saved {
+                    self.store.save();
+                }
+            }
+            Err(e) => self.store.message = Some(Err(e)),
+        }
+    }
+
+    pub fn series(&self, name: &str) -> Option<&Series> {
+        self.history.get(name)
     }
 
     pub fn link_names(&self) -> Vec<String> {

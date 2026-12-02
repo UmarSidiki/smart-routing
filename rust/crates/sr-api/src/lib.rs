@@ -9,6 +9,8 @@ use sr_core::scheduler::{LinkState, SlotStats};
 use sr_linux::model::{Interface, RoutePlan};
 
 pub const DEFAULT_SOCKET: &str = "/run/smart-routing/control.sock";
+/// The longest request or reply line either side reads, so a client cannot exhaust the service.
+pub const MAX_LINE: usize = 4 << 20;
 
 /// How much one connection has carried in its current period.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -254,42 +256,32 @@ impl Response {
 
 #[cfg(unix)]
 mod client {
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::os::unix::net::UnixStream;
     use std::path::{Path, PathBuf};
-    use std::sync::{Arc, Mutex, MutexGuard};
     use std::time::Duration;
 
-    use super::{Request, Response, DEFAULT_SOCKET};
+    use super::{Request, Response, DEFAULT_SOCKET, MAX_LINE};
 
-    fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-        m.lock().unwrap_or_else(|e| e.into_inner())
-    }
+    const TIMEOUT: Duration = Duration::from_secs(3);
 
-    /// A blocking client; cheap enough to call from the window each frame.
+    /// The service answers one request per connection, so every call opens its own: there is no
+    /// shared stream to lock, a call from the window never waits behind the snapshot thread, and
+    /// a restarted service is simply reached again.
     #[derive(Clone)]
     pub struct Client {
         path: PathBuf,
-        stream: Arc<Mutex<BufReader<UnixStream>>>,
     }
 
     impl Client {
+        /// A client for the socket at `path`, if the service answers a ping there (a socket file
+        /// left behind by a stopped service does not count).
         pub fn connect(path: &Path) -> std::io::Result<Self> {
-            let stream = UnixStream::connect(path)?;
-            stream.set_read_timeout(Some(Duration::from_secs(3)))?;
-            stream.set_write_timeout(Some(Duration::from_secs(3)))?;
-            Ok(Self {
+            let client = Self {
                 path: path.to_owned(),
-                stream: Arc::new(Mutex::new(BufReader::new(stream))),
-            })
-        }
-
-        fn reconnect(&self) -> std::io::Result<()> {
-            let stream = UnixStream::connect(&self.path)?;
-            stream.set_read_timeout(Some(Duration::from_secs(3)))?;
-            stream.set_write_timeout(Some(Duration::from_secs(3)))?;
-            *lock(&self.stream) = BufReader::new(stream);
-            Ok(())
+            };
+            client.call(&Request::Ping)?;
+            Ok(client)
         }
 
         /// The running service, if there is one.
@@ -298,26 +290,15 @@ mod client {
         }
 
         pub fn call(&self, request: &Request) -> std::io::Result<Response> {
-            match self.call_once(request) {
-                Ok(reply) => Ok(reply),
-                Err(e) if e.kind() == std::io::ErrorKind::InvalidData => Err(e),
-                Err(_) => {
-                    // The service restarted and the old socket is gone; reconnect once.
-                    self.reconnect()?;
-                    self.call_once(request)
-                }
-            }
-        }
-
-        fn call_once(&self, request: &Request) -> std::io::Result<Response> {
             let mut line = serde_json::to_vec(request)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
             line.push(b'\n');
-            let mut stream = lock(&self.stream);
-            stream.get_mut().write_all(&line)?;
-            stream.get_mut().flush()?;
+            let mut stream = UnixStream::connect(&self.path)?;
+            stream.set_read_timeout(Some(TIMEOUT))?;
+            stream.set_write_timeout(Some(TIMEOUT))?;
+            stream.write_all(&line)?;
             let mut reply = String::new();
-            stream.read_line(&mut reply)?;
+            BufReader::new(stream.take(MAX_LINE as u64)).read_line(&mut reply)?;
             if reply.trim().is_empty() {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::UnexpectedEof,
@@ -424,9 +405,8 @@ mod tests {
         let path = dir.join("control.sock");
         let listener = UnixListener::bind(&path).unwrap();
         std::thread::spawn(move || {
-            // First connection answers once then closes, like a service restart. The client must
-            // reconnect for the second call.
-            for _ in 0..2 {
+            // Every call is its own connection: the ping that `connect` sends, then two calls.
+            for _ in 0..3 {
                 let (stream, _) = listener.accept().unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut line = String::new();

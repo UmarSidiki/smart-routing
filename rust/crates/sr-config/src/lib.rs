@@ -146,8 +146,11 @@ impl LinkConfig {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppRule {
-    /// The app id from its systemd scope, or its executable name.
+    /// The app id: its desktop file id (what its systemd scope carries), or a program name.
     pub id: String,
+    /// The program's file name, so the rule also finds the app when it was started from a
+    /// terminal (where it runs in the terminal's scope).
+    pub exe: Option<String>,
     /// Connection keys (networks or adapters); empty means every connection.
     pub connections: Vec<String>,
     pub backup: Option<String>,

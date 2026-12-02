@@ -200,21 +200,23 @@ impl Backend {
         }
     }
 
-    pub fn set_mode(&mut self, mode: sr_config::SharingMode) -> Result<(), String> {
+    /// Ask the service to switch modes. `Ok(true)` when the service saved it; `Ok(false)` when
+    /// there is no service and the caller saves the config itself.
+    pub fn set_mode(&mut self, mode: sr_config::SharingMode) -> Result<bool, String> {
         match &mut self.kind {
             Kind::Service { client, .. } => {
                 let reply = client
                     .call(&Request::SetMode { mode })
                     .map_err(|e| e.to_string())?;
                 if reply.ok {
-                    Ok(())
+                    Ok(true)
                 } else {
                     Err(reply
                         .error
                         .unwrap_or_else(|| "the service refused the change".into()))
                 }
             }
-            Kind::Embedded { .. } | Kind::Demo => Ok(()),
+            Kind::Embedded { .. } | Kind::Demo => Ok(false),
         }
     }
 

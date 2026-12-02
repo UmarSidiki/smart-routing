@@ -100,6 +100,7 @@ impl Store {
         });
         config.apps.push(sr_config::AppRule {
             id: "org.mozilla.firefox".into(),
+            exe: Some("firefox".into()),
             connections: vec!["Home Wi-Fi".into()],
             backup: Some("Pixel 8".into()),
             limit_mbit: 100.0,

@@ -45,8 +45,8 @@ fn card_with<R>(ui: &mut Ui, fill: Color32, border: Color32, add: impl FnOnce(&m
         .shadow(shadow)
         .inner_margin(16)
         .show(ui, |ui| {
-            // Frame margins (2 × 16) and stroke (2 × 1) sit outside the content width.
-            ui.set_width((ui.available_width() - 34.0).max(0.0));
+            // The frame has already taken its margins off, so the content fills what is left.
+            ui.set_width(ui.available_width());
             add(ui)
         })
         .inner
@@ -55,17 +55,6 @@ fn card_with<R>(ui: &mut Ui, fill: Color32, border: Color32, add: impl FnOnce(&m
 pub fn dot(ui: &mut Ui, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), Sense::hover());
     ui.painter().circle_filled(rect.center(), 5.0, color);
-}
-
-/// A small rounded label, e.g. PHONE or COOLING.
-pub fn pill(ui: &mut Ui, text: &str, color: Color32) {
-    egui::Frame::new()
-        .fill(color.gamma_multiply(0.18))
-        .corner_radius(20)
-        .inner_margin(egui::Margin::symmetric(8, 2))
-        .show(ui, |ui| {
-            ui.label(RichText::new(text).small().strong().color(color));
-        });
 }
 
 pub fn muted(ui: &mut Ui, text: impl Into<String>) {
@@ -83,19 +72,122 @@ pub fn big_number(ui: &mut Ui, label: &str, value: &str, color: Color32) {
     });
 }
 
+/// Every button has this height, so a row of buttons and fields lines up and never jumps.
+pub const BUTTON_HEIGHT: f32 = 32.0;
+
 pub fn primary_button(text: &str) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(text).strong().color(theme::on_accent())).fill(theme::accent())
+    egui::Button::new(RichText::new(text).strong().color(theme::on_accent()))
+        .fill(theme::accent())
+        .min_size(egui::vec2(0.0, BUTTON_HEIGHT))
 }
 
-/// Status as icon + word in the tone's color, so color is never the only signal.
-pub fn status_badge(ui: &mut Ui, tone: Option<Tone>, text: &str) {
-    let (icon, color) = match tone {
-        Some(Tone::Good) => (icons::CHECK_CIRCLE, theme::good()),
-        Some(Tone::Warn) => (icons::WARNING, theme::warn()),
-        Some(Tone::Bad) => (icons::X_CIRCLE, theme::bad()),
-        None => (icons::WIFI_SLASH, theme::muted()),
-    };
-    ui.label(RichText::new(format!("{icon}  {text}")).color(color));
+pub fn secondary_button(text: &str) -> egui::Button<'static> {
+    egui::Button::new(RichText::new(text)).min_size(egui::vec2(0.0, BUTTON_HEIGHT))
+}
+
+/// For actions that remove something: the word says so, the colour only helps.
+pub fn danger_button(text: &str) -> egui::Button<'static> {
+    egui::Button::new(RichText::new(text).color(theme::bad()))
+        .min_size(egui::vec2(0.0, BUTTON_HEIGHT))
+}
+
+/// A card with a title (and an optional line under it) before its content.
+pub fn section<R>(
+    ui: &mut Ui,
+    title: &str,
+    subtitle: Option<&str>,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    card(ui, |ui| {
+        ui.label(RichText::new(title).font(egui::FontId::new(15.5, theme::semibold())));
+        if let Some(sub) = subtitle {
+            ui.label(RichText::new(sub).color(theme::muted()));
+        }
+        ui.add_space(4.0);
+        add(ui)
+    })
+}
+
+/// How many columns at least `min_width` wide fit in the space left (between 1 and `max`).
+pub fn columns_for(ui: &Ui, min_width: f32, max: usize) -> usize {
+    let gap = ui.spacing().item_spacing.x;
+    let fit = ((ui.available_width() + gap) / (min_width + gap)).floor() as usize;
+    fit.clamp(1, max.max(1))
+}
+
+/// Lay items out in rows of equal columns that follow the window: one column in a narrow
+/// window, more as it grows.
+pub fn grid<T>(
+    ui: &mut Ui,
+    items: &[T],
+    min_width: f32,
+    max_cols: usize,
+    mut show: impl FnMut(&mut Ui, &T),
+) {
+    let cols = columns_for(ui, min_width, max_cols);
+    let gap = ui.spacing().item_spacing.x;
+    let width = ((ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+    for row in items.chunks(cols) {
+        ui.horizontal_top(|ui| {
+            for item in row {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(width);
+                        show(ui, item);
+                    },
+                );
+            }
+        });
+    }
+}
+
+/// A rounded square with an app's initials, coloured from its name, for apps without an icon.
+pub fn avatar(ui: &mut Ui, name: &str, size: f32) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let hue = name
+        .bytes()
+        .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
+    let palette = [
+        "teal", "steel", "amber", "violet", "rose", "lime", "sky", "slate",
+    ];
+    let color = theme::swatch(palette[(hue % palette.len() as u32) as usize]);
+    let initials: String = name
+        .split(|c: char| c.is_whitespace() || c == '.' || c == '-' || c == '_')
+        .filter_map(|w| w.chars().next())
+        .filter(|c| c.is_alphanumeric())
+        .take(2)
+        .collect::<String>()
+        .to_uppercase();
+    let painter = ui.painter();
+    painter.rect_filled(rect, size * 0.24, color.gamma_multiply(0.22));
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        if initials.is_empty() { "?" } else { &initials },
+        egui::FontId::new(size * 0.4, theme::semibold()),
+        color,
+    );
+    resp
+}
+
+/// A search field with a magnifying glass; returns the field's response.
+pub fn search_box(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(icons::MAGNIFYING_GLASS)
+                .size(16.0)
+                .color(theme::muted()),
+        );
+        ui.add(
+            egui::TextEdit::singleline(text)
+                .hint_text(hint)
+                .desired_width(ui.available_width())
+                .min_size(egui::vec2(0.0, BUTTON_HEIGHT - 4.0)),
+        )
+    })
+    .inner
 }
 
 /// iOS-style switch; returns the response with `changed()` set on a flip.

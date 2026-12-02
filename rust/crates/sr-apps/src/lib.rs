@@ -1,6 +1,8 @@
 //! Find the app behind a flow on Linux. The parsers take file contents, so they are unit tested;
 //! the lookups read `/proc` only when a rule asks for them.
 
+pub mod desktop;
+
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;

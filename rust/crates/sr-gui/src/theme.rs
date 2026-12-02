@@ -110,10 +110,15 @@ fn install_fonts(ctx: &egui::Context) {
 pub fn apply(ctx: &egui::Context) {
     install_fonts(ctx);
     ctx.set_theme(egui::ThemePreference::System);
-    ctx.global_style_mut(|s| {
+    // Both the light and the dark style: egui keeps one per theme, and the light one would
+    // otherwise keep egui's small default sizes.
+    ctx.all_styles_mut(|s| {
         s.spacing.item_spacing = egui::vec2(10.0, 9.0);
         s.spacing.button_padding = egui::vec2(14.0, 7.0);
-        s.spacing.interact_size.y = 30.0;
+        s.spacing.interact_size.y = 32.0;
+        s.spacing.combo_height = 260.0;
+        // Fades instead of jumps, but short enough that nothing feels slow.
+        s.animation_time = 0.12;
         s.text_styles = [
             (TextStyle::Heading, FontId::new(24.0, semibold())),
             (TextStyle::Body, FontId::proportional(14.5)),
@@ -153,11 +158,46 @@ pub fn apply_colors(ctx: &egui::Context) {
     ] {
         w.corner_radius = round;
     }
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, border());
+    // Hover and press change colour only. egui's default grows a widget by a pixel and adds a
+    // border on hover, which makes buttons jump and their neighbours shift.
+    let (pressed, edge) = if dark {
+        (rgb(0x323236), rgb(0x46464B))
+    } else {
+        (rgb(0xD8D1BF), rgb(0xC9C2AF))
+    };
+    for w in [
+        &mut v.widgets.noninteractive,
+        &mut v.widgets.inactive,
+        &mut v.widgets.hovered,
+        &mut v.widgets.active,
+        &mut v.widgets.open,
+    ] {
+        w.expansion = 0.0;
+        w.bg_stroke = Stroke::new(1.0, border());
+    }
     v.widgets.inactive.bg_fill = rest;
     v.widgets.inactive.weak_bg_fill = rest;
     v.widgets.hovered.weak_bg_fill = hover;
     v.widgets.hovered.bg_fill = hover;
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, edge);
+    v.widgets.active.weak_bg_fill = pressed;
+    v.widgets.active.bg_fill = pressed;
+    v.widgets.active.bg_stroke = Stroke::new(1.0, edge);
+    v.widgets.open.weak_bg_fill = hover;
+    v.widgets.open.bg_fill = hover;
+    // The same width in every state, so text never moves when a widget is hovered.
+    for w in [
+        &mut v.widgets.inactive,
+        &mut v.widgets.hovered,
+        &mut v.widgets.active,
+        &mut v.widgets.open,
+    ] {
+        w.fg_stroke.width = 1.0;
+    }
+    v.widgets.inactive.fg_stroke.color = text();
+    v.widgets.hovered.fg_stroke.color = text();
+    v.widgets.active.fg_stroke.color = text();
+    v.widgets.open.fg_stroke.color = text();
     ctx.set_visuals(v);
 }
 

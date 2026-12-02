@@ -10,11 +10,7 @@ const BIN_DIR: &str = "usr/local/bin";
 const OLD_LIB: &str = "usr/lib/smart-routing";
 /// Files from the earlier implementation that still change routes or start tunnels.
 const DISPATCHER_PREFIXES: [&str; 2] = ["90-smart-multipath", "99-tun2socks"];
-const BIN_NAMES: [&str; 3] = [
-    "smart-multipath.sh",
-    "smart-routing",
-    "smart-routing-python",
-];
+const BIN_NAMES: [&str; 2] = ["smart-multipath.sh", "smart-routing"];
 
 fn old_in_dispatcher(root: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(root.join(DISPATCHER)) else {
@@ -33,7 +29,7 @@ fn old_in_dispatcher(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Old files and the old Python app directory still in place under `root`.
+/// Files and the program folder from the earlier version still in place under `root`.
 pub fn find(root: &Path) -> Vec<PathBuf> {
     let mut out = old_in_dispatcher(root);
     out.extend(

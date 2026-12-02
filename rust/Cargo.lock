@@ -3744,6 +3744,7 @@ dependencies = [
  "eframe",
  "image",
  "sr-api",
+ "sr-apps",
  "sr-config",
  "sr-core",
  "sr-daemon",
