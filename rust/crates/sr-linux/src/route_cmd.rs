@@ -90,7 +90,7 @@ fn unblock_commands(metric: u32) -> Vec<Vec<String>> {
 
 fn v6_commands(plan: &RoutePlan) -> Vec<Vec<String>> {
     match plan.v6 {
-        V6Policy::Leave => Vec::new(),
+        V6Policy::Leave | V6Policy::Unmanaged => Vec::new(),
         V6Policy::Block => block_commands(plan.metric),
         V6Policy::Balance => {
             let links: Vec<(&str, Option<&str>, u32)> = plan
@@ -138,6 +138,9 @@ pub fn commands(plan: &RoutePlan) -> Vec<Vec<String>> {
                 .collect();
             out.extend(default_route("-4", plan.metric, &links));
         }
+    }
+    if matches!(plan.v6, V6Policy::Unmanaged) {
+        return out;
     }
     // Remove anything an earlier plan left behind before adding this one.
     if !matches!(plan.v6, V6Policy::Block) {
@@ -267,6 +270,20 @@ mod tests {
         ] {
             assert!(cmds.contains(&expected.to_owned()), "{expected} missing");
         }
+    }
+
+    #[test]
+    fn unmanaged_ipv6_emits_no_ipv6_commands() {
+        let plan = RoutePlan {
+            uplinks: vec![up("eno1", "1.1.1.1", 1)],
+            v6: V6Policy::Unmanaged,
+            ..Default::default()
+        };
+        let cmds = commands(&plan);
+        assert!(
+            cmds.iter().all(|c| c.first().is_none_or(|a| a != "-6")),
+            "{cmds:?}"
+        );
     }
 
     #[test]

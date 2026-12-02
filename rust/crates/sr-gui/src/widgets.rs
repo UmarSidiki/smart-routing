@@ -28,14 +28,25 @@ pub fn tinted_card<R>(ui: &mut Ui, tint: Color32, add: impl FnOnce(&mut Ui) -> R
 }
 
 fn card_with<R>(ui: &mut Ui, fill: Color32, border: Color32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let shadow = egui::epaint::Shadow {
+        offset: [0, 2],
+        blur: 10,
+        spread: 0,
+        color: if theme::is_dark() {
+            egui::Color32::from_black_alpha(70)
+        } else {
+            egui::Color32::from_black_alpha(18)
+        },
+    };
     egui::Frame::new()
         .fill(fill)
         .stroke(Stroke::new(1.0, border))
-        .corner_radius(12)
-        .inner_margin(12)
+        .corner_radius(14)
+        .shadow(shadow)
+        .inner_margin(16)
         .show(ui, |ui| {
-            // Frame margins (2 × 12) and stroke (2 × 1) sit outside the content width.
-            ui.set_width((ui.available_width() - 26.0).max(0.0));
+            // Frame margins (2 × 16) and stroke (2 × 1) sit outside the content width.
+            ui.set_width((ui.available_width() - 34.0).max(0.0));
             add(ui)
         })
         .inner

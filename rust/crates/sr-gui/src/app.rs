@@ -6,7 +6,7 @@ use crate::icons;
 use crate::model::Model;
 use crate::pages::{activity, apps, health, home, proxy, settings, speed};
 use crate::theme;
-use crate::widgets::dot;
+use crate::widgets::{dot, segmented};
 use sr_config::Appearance;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -67,15 +67,38 @@ impl App {
         }
     }
 
-    fn sidebar(&mut self, ui: &mut egui::Ui, proxy_on: bool) {
-        ui.add_space(8.0);
-        ui.label(RichText::new("Smart Routing").font(egui::FontId::new(17.0, theme::semibold())));
-        ui.label(
-            RichText::new("All your internet, at once")
-                .small()
-                .color(theme::muted()),
-        );
-        ui.add_space(14.0);
+    fn sidebar(
+        &mut self,
+        ui: &mut egui::Ui,
+        mode: sr_config::SharingMode,
+        online: bool,
+        service: bool,
+        proxy: Option<String>,
+    ) {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::hover());
+            ui.painter().rect_filled(rect, 9, theme::accent());
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "SR",
+                egui::FontId::new(12.0, theme::semibold()),
+                theme::on_accent(),
+            );
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.label(
+                    RichText::new("Smart Routing").font(egui::FontId::new(16.5, theme::semibold())),
+                );
+                ui.label(
+                    RichText::new("All your internet, at once")
+                        .size(11.5)
+                        .color(theme::muted()),
+                );
+            });
+        });
+        ui.add_space(18.0);
         for (page, icon, label) in NAV {
             if nav_item(ui, icon, label, self.page == page) {
                 self.page = page;
@@ -84,34 +107,74 @@ impl App {
         ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
             ui.add_space(8.0);
             ui.label(
-                RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
-                    .small()
+                RichText::new(format!("sr {}", env!("CARGO_PKG_VERSION")))
+                    .size(11.5)
                     .color(theme::muted()),
             );
             ui.horizontal(|ui| {
                 dot(
                     ui,
-                    if proxy_on {
+                    if proxy.is_some() {
                         theme::good()
                     } else {
                         theme::muted()
                     },
                 );
                 ui.label(
-                    RichText::new(if proxy_on {
-                        "Proxy running"
-                    } else {
-                        "Proxy stopped"
+                    RichText::new(match &proxy {
+                        Some(addr) => format!("Proxy {addr}"),
+                        None => "Proxy stopped".into(),
                     })
-                    .small()
+                    .size(12.0)
                     .color(theme::muted()),
                 );
             });
+            let (icon, color, label) = if !service {
+                (
+                    icons::WARNING,
+                    theme::warn(),
+                    "Service not running".to_owned(),
+                )
+            } else {
+                match mode {
+                    sr_config::SharingMode::Off => {
+                        (icons::WIFI_SLASH, theme::muted(), "Sharing off".to_owned())
+                    }
+                    sr_config::SharingMode::Route => (
+                        icons::CHECK_CIRCLE,
+                        theme::good(),
+                        "Route mode on".to_owned(),
+                    ),
+                    sr_config::SharingMode::Vpn if online => (
+                        icons::CHECK_CIRCLE,
+                        theme::good(),
+                        "VPN tunnel on".to_owned(),
+                    ),
+                    sr_config::SharingMode::Vpn => {
+                        (icons::WARNING, theme::warn(), "VPN paused".to_owned())
+                    }
+                }
+            };
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(icon).size(14.0).color(color));
+                ui.label(RichText::new(label).size(12.0).color(color));
+            });
+            ui.add_space(2.0);
         });
     }
 }
 
 impl App {
+    fn change_mode(model: &mut Model, mode: sr_config::SharingMode) {
+        match model.backend.set_mode(mode) {
+            Ok(()) => {
+                model.store.config.mode = mode;
+                model.store.save();
+            }
+            Err(e) => model.store.message = Some(Err(e)),
+        }
+    }
+
     /// Follow the chosen appearance (or the desktop) and repaint colors when it flips.
     fn sync_theme(&mut self, ctx: &egui::Context) {
         let wanted = self
@@ -146,20 +209,111 @@ impl eframe::App for App {
             model
         });
         model.refresh();
-        let proxy_on = model.backend.proxy_listen().is_some()
-            || model
+        let (mode, online, service, error, proxy) = {
+            let model = self.model.as_ref().expect("created above");
+            let mode = model
                 .snapshot
                 .as_ref()
-                .and_then(|s| s.proxy_listen.as_ref())
-                .is_some();
+                .map_or(model.store.config.mode, |s| s.mode);
+            let online = model.snapshot.as_ref().is_some_and(|s| s.online);
+            let service = model.snapshot.as_ref().is_some_and(|s| s.service);
+            let error = model
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.error.as_deref())
+                .map(str::to_owned);
+            let proxy = model
+                .backend
+                .proxy_listen()
+                .map(str::to_owned)
+                .or_else(|| model.snapshot.as_ref().and_then(|s| s.proxy_listen.clone()));
+            (mode, online, service, error, proxy)
+        };
+        let mut wanted = mode;
+        egui::Panel::top("topbar")
+            .exact_size(60.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::sidebar())
+                    .inner_margin(egui::Margin::symmetric(20, 12)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Sharing").size(12.5).color(theme::muted()));
+                    segmented(
+                        ui,
+                        &mut wanted,
+                        &[
+                            (sr_config::SharingMode::Off, "Off"),
+                            (sr_config::SharingMode::Route, "Route"),
+                            (sr_config::SharingMode::Vpn, "VPN"),
+                        ],
+                    );
+                    ui.add_space(12.0);
+                    let (icon, color, text) = if !service {
+                        (
+                            icons::WARNING,
+                            theme::warn(),
+                            "Proxy only · no background service".into(),
+                        )
+                    } else if let Some(e) = &error {
+                        (icons::X_CIRCLE, theme::bad(), e.clone())
+                    } else if online {
+                        (
+                            icons::CHECK_CIRCLE,
+                            theme::good(),
+                            format!("{} · traffic is shared", mode.label()),
+                        )
+                    } else if mode == sr_config::SharingMode::Off {
+                        (icons::WIFI_SLASH, theme::muted(), "Not sharing".into())
+                    } else {
+                        (
+                            icons::WARNING,
+                            theme::warn(),
+                            "Waiting for a second connection".into(),
+                        )
+                    };
+                    ui.label(RichText::new(icon).size(14.0).color(color));
+                    ui.label(RichText::new(text).size(12.5).color(color));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        dot(
+                            ui,
+                            if proxy.is_some() {
+                                theme::good()
+                            } else {
+                                theme::muted()
+                            },
+                        );
+                        ui.label(
+                            RichText::new(match &proxy {
+                                Some(addr) => format!("Proxy {addr}"),
+                                None => "Proxy stopped".into(),
+                            })
+                            .size(12.5)
+                            .color(theme::muted()),
+                        );
+                    });
+                });
+            });
+        if wanted != mode {
+            if let Some(model) = self.model.as_mut() {
+                Self::change_mode(model, wanted);
+            }
+        }
         egui::Panel::left("nav")
-            .exact_size(184.0)
+            .exact_size(210.0)
             .resizable(false)
-            .frame(egui::Frame::new().fill(theme::sidebar()).inner_margin(12))
-            .show(ui, |ui| self.sidebar(ui, proxy_on));
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::sidebar())
+                    .inner_margin(egui::Margin::symmetric(14, 12)),
+            )
+            .show(ui, |ui| {
+                self.sidebar(ui, mode, online, service, proxy.clone())
+            });
         let model = self.model.as_mut().expect("created above");
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(theme::bg()).inner_margin(18))
+            .frame(egui::Frame::new().fill(theme::bg()).inner_margin(22))
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink(false)
@@ -225,7 +379,7 @@ fn start_page() -> Page {
 /// A sidebar entry: icon and label left-aligned, tinted when selected or hovered.
 fn nav_item(ui: &mut egui::Ui, icon: &str, label: &str, selected: bool) -> bool {
     let (rect, resp) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::click());
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::click());
     let fill = if selected {
         theme::accent().gamma_multiply(0.16)
     } else if resp.hovered() {
@@ -239,20 +393,20 @@ fn nav_item(ui: &mut egui::Ui, icon: &str, label: &str, selected: bool) -> bool 
         theme::text()
     };
     let painter = ui.painter();
-    painter.rect_filled(rect, 8, fill);
+    painter.rect_filled(rect, 10, fill);
     painter.text(
-        rect.left_center() + egui::vec2(12.0, 0.0),
+        rect.left_center() + egui::vec2(14.0, 0.0),
         egui::Align2::LEFT_CENTER,
         icon,
-        egui::FontId::proportional(18.0),
+        egui::FontId::proportional(19.0),
         color,
     );
     painter.text(
-        rect.left_center() + egui::vec2(42.0, 0.0),
+        rect.left_center() + egui::vec2(46.0, 0.0),
         egui::Align2::LEFT_CENTER,
         label,
         egui::FontId::new(
-            13.5,
+            14.0,
             if selected {
                 theme::semibold()
             } else {

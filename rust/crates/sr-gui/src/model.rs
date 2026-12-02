@@ -38,6 +38,7 @@ impl Series {
 
 pub struct Model {
     pub backend: Backend,
+    demo: bool,
     pub store: Store,
     pub snapshot: Option<Snapshot>,
     pub feed: Feed,
@@ -63,6 +64,7 @@ impl Model {
         }
         let mut model = Self {
             backend,
+            demo,
             store,
             snapshot: None,
             feed: Feed::default(),
@@ -115,7 +117,15 @@ impl Model {
             legacy_service: false,
             is_root: false,
         };
-        let checks = sr_diag::run_checks(&facts);
+        let mut checks = sr_diag::run_checks(&facts);
+        checks.push(sr_diag::Check {
+            name: "Phone proxy",
+            level: sr_diag::Level::Warn,
+            detail: "Pixel 8 proxy is not answering; it is resting and will be retried.".into(),
+            fix: "Check that the proxy app is running on the phone, then restart the service."
+                .into(),
+            action: Some(sr_diag::Fix::RestartService),
+        });
         *self.health.lock().unwrap_or_else(|e| e.into_inner()) =
             crate::jobs::Job::Done(crate::jobs::Health {
                 facts,
@@ -126,10 +136,10 @@ impl Model {
 
     fn seed_demo_history(&mut self) {
         let links = [
-            ("wlan0", 5.4f32, 0.17f32),
-            ("eno1", 2.1, 0.20),
-            ("enp5s0f3u1i1", 0.82, 0.18),
-            ("Pixel 8 proxy", 0.36, 0.25),
+            ("wlan0", 43.2f32, 0.17f32),
+            ("eno1", 16.8, 0.20),
+            ("enp5s0f3u1i1", 6.6, 0.18),
+            ("Pixel 8 proxy", 2.9, 0.25),
         ];
         let mut total = Series::default();
         for (name, base, up_factor) in links {
@@ -144,7 +154,7 @@ impl Model {
         }
         for i in 0..HISTORY {
             let wave = (i as f32 * 0.28).sin() * 0.25 + 0.75;
-            total.push(8.68 * wave, 1.5 * wave);
+            total.push(69.5 * wave, 12.3 * wave);
         }
         self.history.insert(TOTAL.to_owned(), total);
     }
@@ -152,17 +162,19 @@ impl Model {
     /// Take in whatever the engine thread produced since the last frame.
     pub fn refresh(&mut self) {
         for snap in self.backend.poll() {
-            let (mut down, mut up) = (0.0, 0.0);
-            for s in snap.stats.iter().filter(|s| s.present) {
-                let (d, u) = (mbit(s.rate_in) as f32, mbit(s.rate_out) as f32);
-                self.history.entry(s.name.clone()).or_default().push(d, u);
-                down += d;
-                up += u;
+            if !self.demo {
+                let (mut down, mut up) = (0.0, 0.0);
+                for s in snap.stats.iter().filter(|s| s.present) {
+                    let (d, u) = (mbit(s.rate_in) as f32, mbit(s.rate_out) as f32);
+                    self.history.entry(s.name.clone()).or_default().push(d, u);
+                    down += d;
+                    up += u;
+                }
+                self.history
+                    .entry(TOTAL.to_owned())
+                    .or_default()
+                    .push(down, up);
             }
-            self.history
-                .entry(TOTAL.to_owned())
-                .or_default()
-                .push(down, up);
             self.store.ensure_links(
                 snap.stats
                     .iter()
@@ -177,6 +189,10 @@ impl Model {
             }
             self.snapshot = Some(snap);
         }
+    }
+
+    pub fn is_demo(&self) -> bool {
+        self.demo
     }
 
     pub fn series(&self, name: &str) -> Option<&Series> {

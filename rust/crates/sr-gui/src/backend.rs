@@ -145,7 +145,7 @@ impl Backend {
         match &self.kind {
             Kind::Service { last_proxy, .. } => last_proxy.as_deref(),
             Kind::Embedded { proxy, .. } => proxy.as_ref().map(|p| p.listen.as_str()),
-            Kind::Demo => None,
+            Kind::Demo => Some("127.0.0.1:1080"),
         }
     }
 

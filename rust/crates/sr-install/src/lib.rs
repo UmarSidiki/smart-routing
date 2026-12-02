@@ -77,8 +77,11 @@ pub fn install(
             continue;
         }
         let dest = layout.bin_dir.join(name);
-        fs::copy(&src, &dest)?;
-        set_mode(&dest, 0o755)?;
+        // Replace by rename, so a running daemon never makes the copy fail with ETXTBSY.
+        let tmp = dest.with_extension("new");
+        fs::copy(&src, &tmp)?;
+        set_mode(&tmp, 0o755)?;
+        fs::rename(&tmp, &dest)?;
     }
     let bin = Path::new("/usr/local/bin");
     write(&layout.unit, &files::systemd_unit(bin), 0o644)?;

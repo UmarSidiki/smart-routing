@@ -123,7 +123,7 @@ pub fn resolve_proxies(
                 };
                 let Some(gateway) = link.gateway.as_deref().and_then(|g| g.parse().ok()) else {
                     notes.push(format!(
-                        "{}: the network it trusts has no gateway to look for the proxy at.",
+                        "{}: its network has no address yet. Reconnect the phone's tethering.",
                         proxy.name
                     ));
                     continue;
@@ -248,10 +248,19 @@ pub fn run_once(
             return Ok(round);
         }
         if config.mode == SharingMode::Off {
-            let _ = sr_linux::sysctl::restore(Path::new("/"));
+            let _ = sr_linux::sysctl::restore(
+                Path::new(sr_linux::sysctl::SYSTEM_ROOT),
+                Path::new(sr_linux::sysctl::BACKUP),
+            );
         } else {
-            let names: Vec<String> = round.plan.uplinks.iter().map(|u| u.name.clone()).collect();
-            if let Err(e) = sr_linux::sysctl::apply(Path::new("/"), &names) {
+            let mut names: Vec<String> =
+                round.plan.uplinks.iter().map(|u| u.name.clone()).collect();
+            names.extend(round.proxies.iter().filter_map(|p| p.via.clone()));
+            if let Err(e) = sr_linux::sysctl::apply(
+                Path::new(sr_linux::sysctl::SYSTEM_ROOT),
+                Path::new(sr_linux::sysctl::BACKUP),
+                &names,
+            ) {
                 engine.invalidate();
                 return Err(format!("kernel settings: {e}"));
             }
@@ -353,12 +362,55 @@ fn start_vpn(engine: &Engine) -> Result<sr_vpn::Handle, String> {
         })
     });
     sr_vpn::start(sr_vpn::Options {
+        adapter: sr_vpn::ADAPTER.into(),
+        address4: sr_vpn::ADDRESS4.parse().expect("literal"),
+        address6: sr_vpn::ADDRESS6.parse().expect("literal"),
+        add_routes: true,
+        forced_link: None,
         scheduler: Arc::clone(&engine.scheduler),
         dialer,
         index_of,
         rule_for,
         log: Arc::new(|m: &str| eprintln!("smart-routing: {m}")),
     })
+}
+
+/// Route mode's small adapter for a phone proxy: everything the kernel sends to it is relayed
+/// through that proxy, and UDP is left to the direct links.
+#[cfg(target_os = "linux")]
+fn start_phone_tunnel(engine: &Engine, proxy: &str) -> Result<sr_vpn::Handle, String> {
+    use sr_proxy::dial::PlatformDialer;
+
+    let pinned = Arc::clone(&engine.pinned);
+    let dialer = Arc::new(PlatformDialer::new(
+        Arc::clone(&pinned),
+        Arc::clone(&engine.upstreams),
+    ));
+    let index_pinned = Arc::clone(&pinned);
+    let index_of = Arc::new(move |name: &str| index_pinned.platform().interface_index(name));
+    sr_vpn::start(sr_vpn::Options {
+        adapter: sr_vpn::PHONE_ADAPTER.into(),
+        address4: sr_vpn::PHONE_ADDRESS4.parse().expect("literal"),
+        address6: sr_vpn::PHONE_ADDRESS6.parse().expect("literal"),
+        add_routes: false,
+        forced_link: Some(proxy.to_owned()),
+        scheduler: Arc::clone(&engine.scheduler),
+        dialer,
+        index_of,
+        rule_for: Arc::new(|_, _| None),
+        log: Arc::new(|m: &str| eprintln!("smart-routing: {m}")),
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn wait_for_adapter(engine: &Engine, name: &str) -> bool {
+    for _ in 0..40 {
+        if engine.pinned.platform().interface_index(name).is_some() {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    false
 }
 
 #[cfg(target_os = "linux")]
@@ -437,8 +489,20 @@ fn run_forever_linux(engine: &mut Engine, log: &dyn Fn(&str)) -> Result<(), Stri
     let mut last_proxy_check = Instant::now() - Duration::from_secs(60);
     let mut proxy_watch: HashMap<String, ProxyWatch> = HashMap::new();
     let mut vpn: Option<sr_vpn::Handle> = None;
+    let mut phone_tunnel: Option<sr_vpn::Handle> = None;
+    let mut phone_tunnel_for: Option<String> = None;
     loop {
-        let wanted = load_config(log).mode;
+        let config = load_config(log);
+        let wanted = config.mode;
+        let first_proxy = config.proxies.first().map(|p| p.name.clone());
+        if wanted != SharingMode::Route {
+            if let Some(mut handle) = phone_tunnel.take() {
+                handle.stop();
+                phone_tunnel_for = None;
+                engine.srp0_ready = false;
+                log("Phone proxy adapter off");
+            }
+        }
         match (wanted, vpn.is_some()) {
             (SharingMode::Vpn, false) => match start_vpn(engine) {
                 Ok(handle) => {
@@ -454,6 +518,40 @@ fn run_forever_linux(engine: &mut Engine, log: &dyn Fn(&str)) -> Result<(), Stri
                 }
             }
             (_, false) => {}
+        }
+        if wanted == SharingMode::Route {
+            match &first_proxy {
+                Some(proxy) if phone_tunnel_for.as_deref() != Some(proxy.as_str()) => {
+                    if let Some(mut handle) = phone_tunnel.take() {
+                        handle.stop();
+                    }
+                    match start_phone_tunnel(engine, proxy) {
+                        Ok(handle) => {
+                            engine.srp0_ready = wait_for_adapter(engine, sr_vpn::PHONE_ADAPTER);
+                            phone_tunnel = Some(handle);
+                            phone_tunnel_for = Some(proxy.clone());
+                            log(&format!(
+                                "phone proxy adapter {} for {proxy}",
+                                sr_vpn::PHONE_ADAPTER
+                            ));
+                        }
+                        Err(e) => {
+                            engine.srp0_ready = false;
+                            phone_tunnel_for = None;
+                            log(&format!("phone proxy adapter could not start: {e}"));
+                        }
+                    }
+                }
+                None => {
+                    if let Some(mut handle) = phone_tunnel.take() {
+                        handle.stop();
+                        phone_tunnel_for = None;
+                        engine.srp0_ready = false;
+                        log("Phone proxy adapter off");
+                    }
+                }
+                _ => {}
+            }
         }
         match run_once(engine, true, Some(&mut usage)) {
             Ok(round) => {
@@ -521,8 +619,16 @@ fn run_forever_linux(engine: &mut Engine, log: &dyn Fn(&str)) -> Result<(), Stri
                     true,
                     None,
                 );
-                if config.mode == SharingMode::Vpn && vpn.is_some() {
-                    snap.online = true;
+                if config.mode == SharingMode::Vpn {
+                    let working = stats
+                        .iter()
+                        .filter(|s| {
+                            s.present
+                                && s.usable
+                                && s.state[0] != sr_core::scheduler::LinkState::Down
+                        })
+                        .count();
+                    snap.online = vpn.is_some() && working >= 2;
                 }
                 *control.snapshot.lock().unwrap_or_else(|e| e.into_inner()) = Some(snap);
             }

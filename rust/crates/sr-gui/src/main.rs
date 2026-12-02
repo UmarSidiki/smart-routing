@@ -22,8 +22,8 @@ fn main() -> eframe::Result {
         .map(std::path::PathBuf::from);
     let viewport = eframe::egui::ViewportBuilder::default()
         .with_title("Smart Routing")
-        .with_inner_size([1080.0, 720.0])
-        .with_min_inner_size([760.0, 520.0]);
+        .with_inner_size([1180.0, 840.0])
+        .with_min_inner_size([900.0, 620.0]);
     eframe::run_native(
         "Smart Routing",
         eframe::NativeOptions {

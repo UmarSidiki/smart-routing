@@ -238,9 +238,16 @@ fn cleanup() -> ExitCode {
         return fail("cleanup needs root (run with sudo)");
     }
     for args in sr_linux::route_cmd::cleanup_commands() {
-        let _ = std::process::Command::new("ip").args(&args).status();
+        let _ = std::process::Command::new("ip")
+            .args(&args)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
     }
-    match sr_linux::sysctl::restore(std::path::Path::new("/")) {
+    match sr_linux::sysctl::restore(
+        std::path::Path::new(sr_linux::sysctl::SYSTEM_ROOT),
+        std::path::Path::new(sr_linux::sysctl::BACKUP),
+    ) {
         Ok(n) => println!("Routing is back to normal; {n} kernel setting(s) restored."),
         Err(e) => println!("Routing is back to normal; kernel settings not restored: {e}"),
     }

@@ -1,17 +1,20 @@
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::num::NonZeroU32;
+use std::pin::Pin;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use ipstack::{IpStack, IpStackConfig, IpStackStream, IpStackTcpStream, IpStackUdpStream};
 use sr_core::family::Family;
 use sr_core::limits::Direction;
 use sr_core::scheduler::{Lease, Scheduler};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpStream as TokioTcp;
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tun_rs::DeviceBuilder;
 
 use crate::{AppChoice, Options};
@@ -63,8 +66,8 @@ fn run_ip(args: &[String]) -> Result<(), String> {
     }
 }
 
-fn routes_on(with_ipv6: bool) -> Result<(), String> {
-    for args in crate::route_commands(with_ipv6) {
+fn routes_on(adapter: &str, with_ipv6: bool) -> Result<(), String> {
+    for args in crate::route_commands_for(adapter, with_ipv6) {
         run_ip(&args)?;
     }
     if !with_ipv6 {
@@ -83,8 +86,8 @@ fn routes_on(with_ipv6: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn routes_off() -> Result<(), String> {
-    for args in crate::cleanup_commands() {
+fn routes_off(adapter: &str) -> Result<(), String> {
+    for args in crate::cleanup_commands_for(adapter) {
         if args.iter().any(|a| a == "link") {
             continue;
         }
@@ -119,11 +122,99 @@ pub fn start(options: Options) -> Result<Handle, String> {
     })
 }
 
-/// tun-rs hands out packets with `recv`/`send`, while ipstack wants a byte stream. Two tasks
-/// copy between the adapter and one end of a duplex pipe; ipstack owns the other end.
-fn pump(device: Arc<tun_rs::AsyncDevice>) -> tokio::io::DuplexStream {
-    let (stack_side, app_side) = tokio::io::duplex(crate::MTU as usize * 8);
-    let (mut reader, mut writer) = tokio::io::split(app_side);
+/// ipstack expects one IP packet per read and writes whole packets, but a duplex stream is just
+/// bytes. This adapter keeps the packet boundaries the TUN device gives us.
+struct PacketIo {
+    inbound: UnboundedReceiver<Vec<u8>>,
+    current: Option<Vec<u8>>,
+    pos: usize,
+    outbound: UnboundedSender<Vec<u8>>,
+    out_buf: Vec<u8>,
+}
+
+fn packet_len(buf: &[u8]) -> Option<usize> {
+    match buf.first()? >> 4 {
+        4 if buf.len() >= 4 => Some(u16::from_be_bytes([buf[2], buf[3]]) as usize),
+        4 => None,
+        6 if buf.len() >= 6 => Some(40 + u16::from_be_bytes([buf[4], buf[5]]) as usize),
+        6 => None,
+        _ => Some(0),
+    }
+}
+
+impl AsyncRead for PacketIo {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        loop {
+            if let Some(packet) = &this.current {
+                let rest = &packet[this.pos..];
+                let n = rest.len().min(buf.remaining());
+                buf.put_slice(&rest[..n]);
+                this.pos += n;
+                if this.pos == packet.len() {
+                    this.current = None;
+                    this.pos = 0;
+                }
+                return Poll::Ready(Ok(()));
+            }
+            match this.inbound.poll_recv(cx) {
+                Poll::Ready(Some(packet)) => {
+                    this.current = Some(packet);
+                    this.pos = 0;
+                }
+                Poll::Ready(None) => return Poll::Ready(Ok(())),
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+    }
+}
+
+impl AsyncWrite for PacketIo {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+        data: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        this.out_buf.extend_from_slice(data);
+        while let Some(len) = packet_len(&this.out_buf) {
+            if !(20..=65_535).contains(&len) {
+                this.out_buf.clear();
+                return Poll::Ready(Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "bad IP packet length",
+                )));
+            }
+            if this.out_buf.len() < len {
+                break;
+            }
+            let packet: Vec<u8> = this.out_buf.drain(..len).collect();
+            if this.outbound.send(packet).is_err() {
+                return Poll::Ready(Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "the adapter is gone",
+                )));
+            }
+        }
+        Poll::Ready(Ok(data.len()))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+fn packet_io(device: Arc<tun_rs::AsyncDevice>) -> PacketIo {
+    let (in_tx, inbound) = unbounded_channel::<Vec<u8>>();
+    let (outbound, mut out_rx) = unbounded_channel::<Vec<u8>>();
     {
         let device = Arc::clone(&device);
         tokio::spawn(async move {
@@ -132,7 +223,7 @@ fn pump(device: Arc<tun_rs::AsyncDevice>) -> tokio::io::DuplexStream {
                 match device.recv(&mut buf).await {
                     Ok(0) | Err(_) => return,
                     Ok(n) => {
-                        if writer.write_all(&buf[..n]).await.is_err() {
+                        if in_tx.send(buf[..n].to_vec()).is_err() {
                             return;
                         }
                     }
@@ -141,38 +232,40 @@ fn pump(device: Arc<tun_rs::AsyncDevice>) -> tokio::io::DuplexStream {
         });
     }
     tokio::spawn(async move {
-        let mut buf = vec![0u8; crate::MTU as usize];
-        loop {
-            match reader.read(&mut buf).await {
-                Ok(0) | Err(_) => return,
-                Ok(n) => {
-                    if device.send(&buf[..n]).await.is_err() {
-                        return;
-                    }
-                }
+        while let Some(packet) = out_rx.recv().await {
+            if device.send(&packet).await.is_err() {
+                return;
             }
         }
     });
-    stack_side
+    PacketIo {
+        inbound,
+        current: None,
+        pos: 0,
+        outbound,
+        out_buf: Vec::new(),
+    }
 }
 
 async fn run(options: Arc<Options>, stop: Arc<AtomicBool>) -> Result<(), String> {
-    let _ = run_ip(&["link".into(), "del".into(), crate::ADAPTER.into()]);
+    let adapter = options.adapter.clone();
+    let _ = run_ip(&["link".into(), "del".into(), adapter.clone()]);
     let device = Arc::new(
         DeviceBuilder::new()
-            .name(crate::ADAPTER)
-            .ipv4(crate::ADDRESS4.parse::<Ipv4Addr>().unwrap(), 24, None)
-            .ipv6(crate::ADDRESS6.parse::<Ipv6Addr>().unwrap(), 64)
+            .name(adapter.clone())
+            .ipv4(options.address4, 24, None)
+            .ipv6(options.address6, 64)
             .mtu(crate::MTU)
+            .offload(false)
             .enable(true)
             .build_async()
-            .map_err(|e| format!("cannot create {}: {e}", crate::ADAPTER))?,
+            .map_err(|e| format!("cannot create {adapter}: {e}"))?,
     );
     let mut config = IpStackConfig::default();
     config
         .mtu(crate::MTU)
         .map_err(|e| format!("bad MTU: {e}"))?;
-    let mut stack = IpStack::new(config, pump(device));
+    let mut stack = IpStack::new(config, packet_io(device));
 
     let names: Vec<String> = lock(&options.scheduler)
         .snapshot()
@@ -180,19 +273,31 @@ async fn run(options: Arc<Options>, stop: Arc<AtomicBool>) -> Result<(), String>
         .filter(|s| s.present)
         .map(|s| s.name)
         .collect();
-    let _ = sr_linux::sysctl::apply(std::path::Path::new("/"), &names);
-    let v6 = lock(&options.scheduler).v6_allowed();
-    if let Err(e) = routes_on(v6) {
-        (options.log)(&format!("VPN routes not set: {e}"));
-        let _ = routes_off();
-        return Err(e);
+    if options.add_routes {
+        let _ = sr_linux::sysctl::apply(
+            std::path::Path::new(sr_linux::sysctl::SYSTEM_ROOT),
+            std::path::Path::new(sr_linux::sysctl::BACKUP),
+            &names,
+        );
     }
-    (options.log)("VPN mode on: every app now uses the best connection");
+    let v6 = lock(&options.scheduler).v6_allowed();
+    if options.add_routes {
+        if let Err(e) = routes_on(&adapter, v6) {
+            (options.log)(&format!("VPN routes not set: {e}"));
+            let _ = routes_off(&adapter);
+            return Err(e);
+        }
+        (options.log)("VPN mode on: every app now uses the best connection");
+    } else {
+        (options.log)(&format!("{adapter} is ready for the phone proxy"));
+    }
 
-    let monitor = {
+    let monitor = if options.add_routes {
         let options = Arc::clone(&options);
         let stop = Arc::clone(&stop);
-        tokio::spawn(async move { monitor(options, stop).await })
+        Some(tokio::spawn(async move { monitor(options, stop).await }))
+    } else {
+        None
     };
 
     loop {
@@ -223,10 +328,19 @@ async fn run(options: Arc<Options>, stop: Arc<AtomicBool>) -> Result<(), String>
             }
         }
     }
-    monitor.abort();
-    let _ = routes_off();
-    let _ = sr_linux::sysctl::restore(std::path::Path::new("/"));
-    (options.log)("VPN mode off");
+    if let Some(monitor) = monitor {
+        monitor.abort();
+    }
+    if options.add_routes {
+        let _ = routes_off(&adapter);
+        let _ = sr_linux::sysctl::restore(
+            std::path::Path::new(sr_linux::sysctl::SYSTEM_ROOT),
+            std::path::Path::new(sr_linux::sysctl::BACKUP),
+        );
+        (options.log)("VPN mode off");
+    } else {
+        let _ = run_ip(&["link".into(), "del".into(), adapter]);
+    }
     Ok(())
 }
 
@@ -275,7 +389,7 @@ async fn monitor(options: Arc<Options>, stop: Arc<AtomicBool>) {
         if allowed != v6 {
             v6 = allowed;
             if !paused {
-                let _ = routes_on(v6);
+                let _ = routes_on(&options.adapter, v6);
             }
         }
         if live < 2 {
@@ -286,7 +400,7 @@ async fn monitor(options: Arc<Options>, stop: Arc<AtomicBool>) {
                 && now.duration_since(since) >= Duration::from_secs(wait)
                 && now.duration_since(last_switch) >= Duration::from_secs(30)
             {
-                let _ = routes_off();
+                let _ = routes_off(&options.adapter);
                 paused = true;
                 last_switch = now;
                 (options.log)(
@@ -300,7 +414,7 @@ async fn monitor(options: Arc<Options>, stop: Arc<AtomicBool>) {
                 && now.duration_since(since) >= Duration::from_secs(3)
                 && now.duration_since(last_switch) >= Duration::from_secs(30)
             {
-                let _ = routes_on(v6);
+                let _ = routes_on(&options.adapter, v6);
                 paused = false;
                 last_switch = now;
                 (options.log)("VPN mode resumed");
@@ -347,10 +461,18 @@ async fn dial(
     } else {
         Family::V6
     };
-    let allowed: Option<std::collections::HashSet<String>> = rule
-        .filter(|r| !r.allowed.is_empty())
-        .map(|r| r.allowed.iter().cloned().collect());
-    let backup = rule.and_then(|r| r.backup.as_deref());
+    let forced = options.forced_link.as_ref();
+    let allowed: Option<std::collections::HashSet<String>> = forced
+        .map(|link| std::iter::once(link.clone()).collect())
+        .or_else(|| {
+            rule.filter(|r| !r.allowed.is_empty())
+                .map(|r| r.allowed.iter().cloned().collect())
+        });
+    let backup = if forced.is_some() {
+        None
+    } else {
+        rule.and_then(|r| r.backup.as_deref())
+    };
     let mut skip = Vec::new();
     loop {
         let lease = lock(&options.scheduler).acquire_app(
@@ -556,4 +678,64 @@ async fn udp_flow(mut udp: IpStackUdpStream, options: Arc<Options>, _stop: Arc<A
     }
     lock(&options.scheduler).untrack_udp(app_port);
     release(&options.scheduler, lease);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ipv4(total: u16) -> Vec<u8> {
+        let mut p = vec![0u8; total as usize];
+        p[0] = 0x45;
+        p[2..4].copy_from_slice(&total.to_be_bytes());
+        p
+    }
+
+    fn ipv6(payload: u16) -> Vec<u8> {
+        let mut p = vec![0u8; 40 + payload as usize];
+        p[0] = 0x60;
+        p[4..6].copy_from_slice(&payload.to_be_bytes());
+        p
+    }
+
+    #[test]
+    fn packet_lengths_need_a_full_header_and_a_sane_total() {
+        assert_eq!(packet_len(&ipv4(20)), Some(20));
+        assert_eq!(packet_len(&ipv6(8)), Some(48));
+        assert_eq!(packet_len(&[0x45]), None, "header not complete yet");
+        assert_eq!(packet_len(&[0x60]), None);
+        assert_eq!(packet_len(&[0x00]), Some(0));
+    }
+
+    #[tokio::test]
+    async fn writes_keep_one_packet_per_send_and_reads_return_one_at_a_time() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let (in_tx, inbound) = unbounded_channel::<Vec<u8>>();
+        let (outbound, mut out_rx) = unbounded_channel::<Vec<u8>>();
+        let mut io = PacketIo {
+            inbound,
+            current: None,
+            pos: 0,
+            outbound,
+            out_buf: Vec::new(),
+        };
+        let first = ipv4(20);
+        let second = ipv6(8);
+        io.write_all(&[first.clone(), second.clone()].concat())
+            .await
+            .unwrap();
+        assert_eq!(out_rx.recv().await.unwrap(), first);
+        assert_eq!(out_rx.recv().await.unwrap(), second);
+
+        in_tx.send(first.clone()).unwrap();
+        in_tx.send(second.clone()).unwrap();
+        let mut buf = [0u8; 128];
+        let n = io.read(&mut buf).await.unwrap();
+        assert_eq!(n, first.len());
+        assert_eq!(&buf[..n], &first[..]);
+        let n = io.read(&mut buf).await.unwrap();
+        assert_eq!(n, second.len());
+        assert_eq!(&buf[..n], &second[..]);
+    }
 }

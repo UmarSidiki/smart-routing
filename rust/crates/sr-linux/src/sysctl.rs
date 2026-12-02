@@ -4,11 +4,14 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub const HASH_V4: &str = "net/ipv4/fib_multipath_hash_policy";
 pub const HASH_V6: &str = "net/ipv6/fib_multipath_hash_policy";
-const BACKUP: &str = "run/smart-routing/sysctl.bak";
+/// Where the kernel settings live on a real system.
+pub const SYSTEM_ROOT: &str = "/proc/sys";
+/// Where the previous values are kept so stopping can put them back.
+pub const BACKUP: &str = "/run/smart-routing/sysctl.bak";
 
 fn read_value(root: &Path, key: &str) -> Option<String> {
     fs::read_to_string(root.join(key))
@@ -37,12 +40,8 @@ pub fn desired(links: &[String]) -> Vec<(String, String)> {
     out
 }
 
-fn backup_path(root: &Path) -> PathBuf {
-    root.join(BACKUP)
-}
-
-fn saved_values(root: &Path) -> Vec<(String, String)> {
-    fs::read_to_string(backup_path(root))
+fn saved_values(backup: &Path) -> Vec<(String, String)> {
+    fs::read_to_string(backup)
         .unwrap_or_default()
         .lines()
         .filter_map(|l| {
@@ -52,9 +51,9 @@ fn saved_values(root: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
-fn save_originals(root: &Path, keys: &[(String, String)]) -> Result<(), String> {
-    let path = backup_path(root);
-    let mut saved = saved_values(root);
+fn save_originals(root: &Path, backup: &Path, keys: &[(String, String)]) -> Result<(), String> {
+    let path = backup;
+    let mut saved = saved_values(backup);
     let mut changed = false;
     for (key, _) in keys {
         if saved.iter().any(|(k, _)| k == key) {
@@ -73,13 +72,13 @@ fn save_originals(root: &Path, keys: &[(String, String)]) -> Result<(), String> 
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let text: String = saved.iter().map(|(k, v)| format!("{k} {v}\n")).collect();
-    fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
+    fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Set what route mode needs; the first call remembers the values to restore later.
-pub fn apply(root: &Path, links: &[String]) -> Result<(), String> {
+pub fn apply(root: &Path, backup: &Path, links: &[String]) -> Result<(), String> {
     let keys = desired(links);
-    save_originals(root, &keys)?;
+    save_originals(root, backup, &keys)?;
     for (key, value) in &keys {
         write_value(root, key, value).map_err(|e| format!("{key}: {e}"))?;
     }
@@ -87,12 +86,12 @@ pub fn apply(root: &Path, links: &[String]) -> Result<(), String> {
 }
 
 /// Put back the values found before the first [`apply`]; returns how many were restored.
-pub fn restore(root: &Path) -> Result<usize, String> {
-    let saved = saved_values(root);
+pub fn restore(root: &Path, backup: &Path) -> Result<usize, String> {
+    let saved = saved_values(backup);
     for (key, value) in &saved {
         write_value(root, key, value).map_err(|e| format!("{key}: {e}"))?;
     }
-    match fs::remove_file(backup_path(root)) {
+    match fs::remove_file(backup) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.to_string()),
@@ -107,6 +106,8 @@ pub fn hash_policies(root: &Path) -> (Option<String>, Option<String>) {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     fn temp(tag: &str) -> PathBuf {
@@ -123,28 +124,30 @@ mod tests {
     #[test]
     fn sets_hashing_and_loose_filtering_then_restores_originals() {
         let root = temp("roundtrip");
-        apply(&root, &["wlan0".into(), "proxy0".into()]).unwrap();
+        let backup = root.join("sysctl.bak");
+        apply(&root, &backup, &["wlan0".into(), "proxy0".into()]).unwrap();
         assert_eq!(read_value(&root, HASH_V4).as_deref(), Some("1"));
         assert_eq!(read_value(&root, HASH_V6).as_deref(), Some("1"));
         let rp = read_value(&root, "net/ipv4/conf/wlan0/rp_filter");
         assert_eq!(rp.as_deref(), Some("2"));
         assert!(!root.join("net/ipv4/conf/proxy0").exists(), "skipped");
 
-        assert_eq!(restore(&root).unwrap(), 3);
+        assert_eq!(restore(&root, &backup).unwrap(), 3);
         assert_eq!(read_value(&root, HASH_V4).as_deref(), Some("0"));
         assert_eq!(read_value(&root, HASH_V6).as_deref(), Some("0"));
         let rp = read_value(&root, "net/ipv4/conf/wlan0/rp_filter");
         assert_eq!(rp.as_deref(), Some("1"));
-        assert!(!backup_path(&root).exists());
+        assert!(!backup.exists());
         fs::remove_dir_all(root).ok();
     }
 
     #[test]
     fn a_second_apply_keeps_the_first_originals() {
         let root = temp("twice");
-        apply(&root, &["wlan0".into()]).unwrap();
-        apply(&root, &["wlan0".into(), "eth0".into()]).unwrap();
-        restore(&root).unwrap();
+        let backup = root.join("sysctl.bak");
+        apply(&root, &backup, &["wlan0".into()]).unwrap();
+        apply(&root, &backup, &["wlan0".into(), "eth0".into()]).unwrap();
+        restore(&root, &backup).unwrap();
         assert_eq!(read_value(&root, HASH_V4).as_deref(), Some("0"));
         assert_eq!(
             read_value(&root, "net/ipv4/conf/wlan0/rp_filter").as_deref(),
@@ -156,7 +159,8 @@ mod tests {
     #[test]
     fn restore_without_a_backup_is_fine() {
         let root = temp("empty");
-        assert_eq!(restore(&root).unwrap(), 0);
+        let backup = root.join("sysctl.bak");
+        assert_eq!(restore(&root, &backup).unwrap(), 0);
         fs::remove_dir_all(root).ok();
     }
 

@@ -43,6 +43,8 @@ pub enum V6Policy {
     Balance,
     /// Some connection cannot carry IPv6, so block it and let apps use IPv4.
     Block,
+    /// The engine leaves IPv6 routes entirely to the mode manager (VPN mode owns them).
+    Unmanaged,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

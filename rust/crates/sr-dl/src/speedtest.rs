@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 
 use crate::fetch::Fetcher;
 
-/// A big file from a public speed-test host; only the first seconds are read. Cloudflare now
-/// rejects files of 100 MB and more, so 50 MB is the largest that is reliably served.
-pub const DEFAULT_URL: &str = "https://speed.cloudflare.com/__down?bytes=50000000";
+/// A big file from a public speed-test host; only the first seconds are read. OVH keeps a
+/// stable 100 MB file, unlike Cloudflare's endpoint, which rate-limits and rejects big files.
+pub const DEFAULT_URL: &str = "https://proof.ovh.net/files/100Mb.dat";
 
 /// Megabits per second for one link: bytes after the first chunk over the time since it.
 pub fn measure(

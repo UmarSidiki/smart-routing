@@ -26,38 +26,38 @@ fn pick(dark: u32, light: u32) -> Color32 {
 }
 
 pub fn bg() -> Color32 {
-    pick(0x131314, 0xF7F4EC)
+    pick(0x0E1116, 0xF5F2EB)
 }
 pub fn sidebar() -> Color32 {
-    pick(0x19191B, 0xEFEBE0)
+    pick(0x12161D, 0xECE7DC)
 }
 pub fn card() -> Color32 {
-    pick(0x1E1E20, 0xFDFCF8)
+    pick(0x171C24, 0xFFFFFF)
 }
 pub fn border() -> Color32 {
-    pick(0x323235, 0xDDD8CA)
+    pick(0x2A3140, 0xDCD6C8)
 }
 pub fn text() -> Color32 {
-    pick(0xF3F0E8, 0x1E1C18)
+    pick(0xF2F4F8, 0x1B1A17)
 }
 pub fn muted() -> Color32 {
-    pick(0x9B978D, 0x6A665C)
+    pick(0xA2A9B6, 0x67625A)
 }
 pub fn accent() -> Color32 {
-    pick(0x7FA9F2, 0x2A66D0)
+    pick(0x7AA2FF, 0x2557C7)
 }
 /// Text and icons drawn on an accent-filled button.
 pub fn on_accent() -> Color32 {
-    pick(0x10151F, 0xFFFFFF)
+    pick(0x0C1220, 0xFFFFFF)
 }
 pub fn good() -> Color32 {
-    pick(0x63C08F, 0x12603A)
+    pick(0x5FCB96, 0x116B45)
 }
 pub fn warn() -> Color32 {
-    pick(0xE3B259, 0x8A5306)
+    pick(0xE7B45E, 0x8A5306)
 }
 pub fn bad() -> Color32 {
-    pick(0xEA7872, 0xB02E27)
+    pick(0xF07F79, 0xB02E27)
 }
 
 /// One of the eight named connection colours, with a value for each appearance.
@@ -111,15 +111,15 @@ pub fn apply(ctx: &egui::Context) {
     install_fonts(ctx);
     ctx.set_theme(egui::ThemePreference::System);
     ctx.global_style_mut(|s| {
-        s.spacing.item_spacing = egui::vec2(8.0, 8.0);
-        s.spacing.button_padding = egui::vec2(12.0, 6.0);
-        s.spacing.interact_size.y = 28.0;
+        s.spacing.item_spacing = egui::vec2(10.0, 9.0);
+        s.spacing.button_padding = egui::vec2(14.0, 7.0);
+        s.spacing.interact_size.y = 30.0;
         s.text_styles = [
-            (TextStyle::Heading, FontId::new(22.0, semibold())),
-            (TextStyle::Body, FontId::proportional(13.5)),
-            (TextStyle::Button, FontId::proportional(13.5)),
-            (TextStyle::Small, FontId::proportional(11.5)),
-            (TextStyle::Monospace, FontId::monospace(12.5)),
+            (TextStyle::Heading, FontId::new(24.0, semibold())),
+            (TextStyle::Body, FontId::proportional(14.5)),
+            (TextStyle::Button, FontId::proportional(14.0)),
+            (TextStyle::Small, FontId::proportional(12.5)),
+            (TextStyle::Monospace, FontId::monospace(13.0)),
         ]
         .into();
     });
@@ -138,7 +138,7 @@ pub fn apply_colors(ctx: &egui::Context) {
     v.override_text_color = Some(text());
     v.selection.bg_fill = accent().gamma_multiply(0.35);
     v.hyperlink_color = accent();
-    let round = egui::CornerRadius::same(7);
+    let round = egui::CornerRadius::same(9);
     let (rest, hover) = if dark {
         (rgb(0x2A2A2D), rgb(0x38383C))
     } else {

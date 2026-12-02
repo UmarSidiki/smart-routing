@@ -3721,6 +3721,7 @@ dependencies = [
 name = "sr-diag"
 version = "0.3.0"
 dependencies = [
+ "sr-api",
  "sr-config",
  "sr-install",
  "sr-linux",

@@ -55,12 +55,15 @@ pub struct Coalescer {
 impl Coalescer {
     pub fn system() -> Self {
         Self {
-            lock: "/run/smart-multipath.lock".into(),
-            dirty: "/run/smart-multipath.dirty".into(),
+            lock: "/run/smart-routing/apply.lock".into(),
+            dirty: "/run/smart-routing/apply.dirty".into(),
         }
     }
 
     pub fn run(&self, mut once: impl FnMut()) -> io::Result<Outcome> {
+        if let Some(dir) = self.lock.parent() {
+            fs::create_dir_all(dir)?;
+        }
         let _ = File::create(&self.dirty);
         let mut ran = false;
         for _ in 0..MAX_ROUNDS {

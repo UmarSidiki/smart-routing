@@ -31,7 +31,10 @@ pub fn show(ui: &mut Ui, m: &mut Model) {
                     ui.colored_label(theme::bad(), e);
                 }
                 _ => {
-                    muted(ui, "Uses about 100 MB per connection at most.");
+                    muted(
+                        ui,
+                        "Reads a few seconds of a 100 MB test file per connection.",
+                    );
                 }
             }
         });
@@ -92,8 +95,14 @@ fn results(ui: &mut Ui, m: &mut Model, report: &Report) {
             m.store.save();
             m.store.message = Some(Ok("Shares set; balancing now follows your shares.".into()));
         }
-        if let Some(Ok(t)) = &m.store.message {
-            ui.colored_label(theme::good(), t);
+        match &m.store.message {
+            Some(Ok(t)) if t.starts_with("Shares set") => {
+                ui.colored_label(theme::good(), t);
+            }
+            Some(Err(t)) => {
+                ui.colored_label(theme::bad(), t);
+            }
+            _ => {}
         }
     });
 }

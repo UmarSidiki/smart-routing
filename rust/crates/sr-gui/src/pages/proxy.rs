@@ -17,6 +17,8 @@ pub struct State {
     addr: String,
     networks: String,
     port: String,
+    saved: Vec<sr_linux::identity::SavedNetwork>,
+    loaded: bool,
     user: String,
     pass: String,
     form_error: Option<String>,
@@ -29,9 +31,9 @@ pub fn show(ui: &mut Ui, m: &mut Model, st: &mut State) {
         "Spreads every new connection over all your links. Works on Linux, macOS and Windows, no admin rights.",
     );
     server_card(ui, m, st);
-    usage_card(ui, m);
     phones_card(ui, m, st);
     scan_card(ui, m);
+    usage_card(ui, m);
 }
 
 fn server_card(ui: &mut Ui, m: &mut Model, st: &mut State) {
@@ -201,6 +203,29 @@ fn usage_card(ui: &mut Ui, m: &Model) {
 }
 
 fn phones_card(ui: &mut Ui, m: &mut Model, st: &mut State) {
+    if !st.loaded {
+        st.loaded = true;
+        st.saved = if m.is_demo() {
+            demo_networks()
+        } else {
+            sr_linux::identity::saved_networks()
+        };
+    }
+    let mut saved = st.saved.clone();
+    if let Some(snap) = &m.snapshot {
+        for link in snap.stats.iter().filter(|l| l.present && l.phone) {
+            if let Some(network) = &link.network {
+                if !saved.iter().any(|n| &n.name == network) {
+                    saved.push(sr_linux::identity::SavedNetwork {
+                        name: network.clone(),
+                        kind: "phone".into(),
+                        device: link.name.clone(),
+                        active: true,
+                    });
+                }
+            }
+        }
+    }
     card(ui, |ui| {
         ui.label(
             RichText::new("Phone and other upstream proxies")
@@ -209,7 +234,7 @@ fn phones_card(ui: &mut Ui, m: &mut Model, st: &mut State) {
         );
         muted(
             ui,
-            "Share your phone's mobile data: turn on a SOCKS5 or HTTP proxy app on the phone and add it here. Restart the proxy to apply changes.",
+            "Share your phone's mobile data: run a SOCKS5 or HTTP proxy app on the phone, then tie it to a trusted network here. Changes apply without restarting anything.",
         );
         let mut remove = None;
         for (i, p) in m.store.config.proxies.iter().enumerate() {
@@ -231,49 +256,84 @@ fn phones_card(ui: &mut Ui, m: &mut Model, st: &mut State) {
             m.store.save();
         }
         ui.separator();
-        ui.horizontal_wrapped(|ui| {
+        ui.label(
+            RichText::new("Add a phone proxy").font(egui::FontId::new(14.5, theme::semibold())),
+        );
+        ui.horizontal(|ui| {
+            ui.label("Name");
             ui.add(
                 egui::TextEdit::singleline(&mut st.name)
-                    .hint_text("name")
-                    .desired_width(90.0),
+                    .hint_text("Pixel 8")
+                    .desired_width(130.0),
             );
+            ui.label("Kind");
             egui::ComboBox::from_id_salt("kind")
-                .selected_text(if st.kind == ProxyKind::Socks5 {
-                    "SOCKS5"
-                } else {
-                    "HTTP"
-                })
+                .selected_text(st.kind.label())
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut st.kind, ProxyKind::Socks5, "SOCKS5");
                     ui.selectable_value(&mut st.kind, ProxyKind::Http, "HTTP");
                 });
-            ui.add(
-                egui::TextEdit::singleline(&mut st.addr)
-                    .hint_text("192.168.42.129:1080")
-                    .desired_width(170.0),
-            );
-            ui.add(
-                egui::TextEdit::singleline(&mut st.networks)
-                    .hint_text("or trusted networks, comma separated")
-                    .desired_width(220.0),
-            );
+            ui.label("Port");
             ui.add(
                 egui::TextEdit::singleline(&mut st.port)
-                    .hint_text("port (1080)")
-                    .desired_width(80.0),
+                    .hint_text("1080")
+                    .desired_width(76.0),
             );
+        });
+        ui.horizontal(|ui| {
+            ui.label("Fixed address");
+            ui.add(
+                egui::TextEdit::singleline(&mut st.addr)
+                    .hint_text("optional, IP:port")
+                    .desired_width(160.0),
+            );
+            ui.label("Login");
             ui.add(
                 egui::TextEdit::singleline(&mut st.user)
-                    .hint_text("user (optional)")
-                    .desired_width(110.0),
+                    .hint_text("user")
+                    .desired_width(100.0),
             );
             ui.add(
                 egui::TextEdit::singleline(&mut st.pass)
                     .password(true)
                     .hint_text("password")
-                    .desired_width(110.0),
+                    .desired_width(100.0),
             );
-            if ui.add(primary_button("Add")).clicked() {
+        });
+        ui.add_space(2.0);
+        ui.label(RichText::new("Trusted networks").strong());
+        muted(
+            ui,
+            "The proxy is looked up at the gateway of a ticked network. Only tick networks you control.",
+        );
+        if saved.is_empty() {
+            muted(ui, "No saved NetworkManager profiles found.");
+        }
+        egui::ScrollArea::vertical()
+            .max_height(96.0)
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for network in &saved {
+                        let selected = network_selected(&st.networks, &network.name);
+                        let label = if network.active {
+                            format!("{}  · connected", network.name)
+                        } else {
+                            network.name.clone()
+                        };
+                        if ui.selectable_label(selected, label).clicked() {
+                            toggle_network(&mut st.networks, &network.name);
+                        }
+                    }
+                });
+            });
+        ui.horizontal(|ui| {
+            ui.label("Network keys");
+            ui.add(
+                egui::TextEdit::singleline(&mut st.networks)
+                    .hint_text("comma separated; USB phones use usb:<serial>")
+                    .desired_width(360.0),
+            );
+            if ui.add(primary_button("Add proxy")).clicked() {
                 st.form_error = add_proxy(m, st).err();
             }
         });
@@ -281,6 +341,44 @@ fn phones_card(ui: &mut Ui, m: &mut Model, st: &mut State) {
             ui.colored_label(theme::bad(), e);
         }
     });
+}
+
+fn demo_networks() -> Vec<sr_linux::identity::SavedNetwork> {
+    [
+        ("Home Wi-Fi", "802-11-wireless", "wlan0", true),
+        ("Office cable", "802-3-ethernet", "eno1", false),
+        ("Pixel 8 hotspot", "802-11-wireless", "", false),
+        ("Cafe Wi-Fi", "802-11-wireless", "", false),
+    ]
+    .into_iter()
+    .map(
+        |(name, kind, device, active)| sr_linux::identity::SavedNetwork {
+            name: name.into(),
+            kind: kind.into(),
+            device: device.into(),
+            active,
+        },
+    )
+    .collect()
+}
+
+fn network_selected(text: &str, name: &str) -> bool {
+    text.split(',').any(|s| s.trim() == name)
+}
+
+fn toggle_network(text: &mut String, name: &str) {
+    let mut names: Vec<String> = text
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if let Some(i) = names.iter().position(|n| n == name) {
+        names.remove(i);
+    } else {
+        names.push(name.to_owned());
+    }
+    *text = names.join(", ");
 }
 
 fn add_proxy(m: &mut Model, st: &mut State) -> Result<(), String> {

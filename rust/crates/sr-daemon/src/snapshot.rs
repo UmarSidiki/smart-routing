@@ -57,8 +57,7 @@ pub fn build(
         service,
         version: env!("CARGO_PKG_VERSION").into(),
         mode: config.mode,
-        online: config.mode != SharingMode::Off
-            && (proxy_listen.is_some() || !round.plan.uplinks.is_empty()),
+        online: config.mode == SharingMode::Route && round.plan.uplinks.len() >= 2,
         proxy_listen,
         stats: links,
         interfaces: round.interfaces.clone(),

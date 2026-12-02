@@ -256,7 +256,7 @@ impl Response {
 mod client {
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixStream;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex, MutexGuard};
     use std::time::Duration;
 
@@ -269,6 +269,7 @@ mod client {
     /// A blocking client; cheap enough to call from the window each frame.
     #[derive(Clone)]
     pub struct Client {
+        path: PathBuf,
         stream: Arc<Mutex<BufReader<UnixStream>>>,
     }
 
@@ -278,8 +279,17 @@ mod client {
             stream.set_read_timeout(Some(Duration::from_secs(3)))?;
             stream.set_write_timeout(Some(Duration::from_secs(3)))?;
             Ok(Self {
+                path: path.to_owned(),
                 stream: Arc::new(Mutex::new(BufReader::new(stream))),
             })
+        }
+
+        fn reconnect(&self) -> std::io::Result<()> {
+            let stream = UnixStream::connect(&self.path)?;
+            stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+            stream.set_write_timeout(Some(Duration::from_secs(3)))?;
+            *lock(&self.stream) = BufReader::new(stream);
+            Ok(())
         }
 
         /// The running service, if there is one.
@@ -288,6 +298,18 @@ mod client {
         }
 
         pub fn call(&self, request: &Request) -> std::io::Result<Response> {
+            match self.call_once(request) {
+                Ok(reply) => Ok(reply),
+                Err(e) if e.kind() == std::io::ErrorKind::InvalidData => Err(e),
+                Err(_) => {
+                    // The service restarted and the old socket is gone; reconnect once.
+                    self.reconnect()?;
+                    self.call_once(request)
+                }
+            }
+        }
+
+        fn call_once(&self, request: &Request) -> std::io::Result<Response> {
             let mut line = serde_json::to_vec(request)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
             line.push(b'\n');
@@ -402,21 +424,27 @@ mod tests {
         let path = dir.join("control.sock");
         let listener = UnixListener::bind(&path).unwrap();
         std::thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            let req: Request = serde_json::from_str(&line).unwrap();
-            assert_eq!(req, Request::Ping);
-            let mut stream = stream;
-            stream
-                .write_all(b"{\"ok\":true,\"message\":\"pong\"}\n")
-                .unwrap();
+            // First connection answers once then closes, like a service restart. The client must
+            // reconnect for the second call.
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let req: Request = serde_json::from_str(&line).unwrap();
+                assert_eq!(req, Request::Ping);
+                let mut stream = stream;
+                stream
+                    .write_all(b"{\"ok\":true,\"message\":\"pong\"}\n")
+                    .unwrap();
+            }
         });
         let client = Client::connect(&path).unwrap();
-        let reply = client.call(&Request::Ping).unwrap();
-        assert!(reply.ok);
-        assert_eq!(reply.message.as_deref(), Some("pong"));
+        for _ in 0..2 {
+            let reply = client.call(&Request::Ping).unwrap();
+            assert!(reply.ok);
+            assert_eq!(reply.message.as_deref(), Some("pong"));
+        }
         std::fs::remove_dir_all(dir).ok();
     }
 }

@@ -22,8 +22,9 @@ pub const PROBE_EVERY_UP: f64 = 15.0;
 pub const PROBE_EVERY_DOWN: f64 = 4.0;
 pub const PROBE_EVERY_PHONE: f64 = 120.0;
 const TIMED_OUT_MEMORY: f64 = 2.0 * PROBE_EVERY_UP;
-const STANDBY_FLOWS: u32 = 3;
-const STANDBY_RATE: f64 = 125_000.0;
+const STANDBY_FLOWS: u32 = 8;
+// Phones are slower and often metered. Keep new flows on direct links until they are really busy.
+const STANDBY_RATE: f64 = 6_000_000.0;
 const COOL_AFTER: f64 = 180.0;
 const COOL_RESUME: f64 = 90.0;
 
@@ -459,28 +460,23 @@ impl Scheduler {
         best.map(|(i, _)| i)
     }
 
-    /// Keep new flows off phones while the other links are at least as fast and have room.
-    fn standby(&self, pool: &[usize], family: Family) -> Vec<usize> {
-        let mut phone_peak = 0.0f64;
-        let mut phones = 0;
-        for &i in pool {
-            let s = &self.slots[i];
-            if s.phone {
-                phone_peak = phone_peak.max(s.fam[family.idx()].peak);
-                phones += 1;
-            }
-        }
-        if phones == 0 || phones == pool.len() || phone_peak < MIN_MEASURED_PEAK {
+    /// Keep new flows off phones while direct links have room. A phone proxy is slower and often
+    /// metered; it joins only when the direct links are saturated (or there are none).
+    fn standby(&self, pool: &[usize], _family: Family) -> Vec<usize> {
+        if !pool.iter().any(|&i| self.slots[i].phone) {
             return pool.to_vec();
         }
         let others: Vec<usize> = pool
             .iter()
             .copied()
-            .filter(|&i| !self.slots[i].phone && self.slots[i].fam[family.idx()].peak >= phone_peak)
+            .filter(|&i| !self.slots[i].phone)
             .collect();
+        if others.is_empty() {
+            return pool.to_vec();
+        }
         let busy: u32 = others.iter().map(|&i| self.slots[i].busy_all()).sum();
         let rate: f64 = others.iter().map(|&i| self.slots[i].total_rate()).sum();
-        if others.is_empty() || busy >= STANDBY_FLOWS || rate >= STANDBY_RATE {
+        if busy >= STANDBY_FLOWS || rate >= STANDBY_RATE {
             pool.to_vec()
         } else {
             others

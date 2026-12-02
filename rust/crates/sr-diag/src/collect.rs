@@ -20,14 +20,20 @@ fn service_version() -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
+/// The service's settings when it is running, so Health knows the mode even though the system
+/// file is 0600 root.
+fn service_config() -> Option<sr_config::Config> {
+    let client = sr_api::Client::connect_default()?;
+    let reply = client.call(&sr_api::Request::GetConfig).ok()?;
+    reply.config.map(|view| view.config)
+}
+
 /// Names, serials and paths that a shared report must not reveal.
-fn secrets() -> Vec<String> {
+fn secrets(config: &sr_config::Config) -> Vec<String> {
     let identity = sr_linux::identity::snapshot();
     let mut out: Vec<String> = identity.networks.values().cloned().collect();
     out.extend(identity.serials.values().map(|(serial, _)| serial.clone()));
-    if let Ok(config) = sr_config::Config::load(Path::new(sr_config::SYSTEM_PATH)) {
-        out.extend(config.links.values().filter_map(|l| l.name.clone()));
-    }
+    out.extend(config.links.values().filter_map(|l| l.name.clone()));
     for key in ["USER", "LOGNAME", "HOME"] {
         if let Ok(v) = std::env::var(key) {
             if !v.is_empty() {
@@ -47,7 +53,12 @@ fn legacy_service(layout: &sr_install::Layout) -> bool {
 
 pub fn facts(interfaces: Vec<sr_linux::model::Interface>, is_root: bool) -> Facts {
     let layout = sr_install::Layout::new(Path::new("/"));
-    let (hash_v4, hash_v6) = sr_linux::sysctl::hash_policies(Path::new("/"));
+    let (hash_v4, hash_v6) =
+        sr_linux::sysctl::hash_policies(Path::new(sr_linux::sysctl::SYSTEM_ROOT));
+    let config = service_config()
+        .or_else(|| sr_config::Config::load(Path::new(sr_config::SYSTEM_PATH)).ok())
+        .or_else(|| sr_config::Config::load(&sr_config::default_path()).ok())
+        .unwrap_or_default();
     Facts {
         interfaces,
         is_root,
@@ -63,10 +74,8 @@ pub fn facts(interfaces: Vec<sr_linux::model::Interface>, is_root: bool) -> Fact
         hash_v4,
         hash_v6,
         service_version: service_version(),
-        secrets: secrets(),
-        vpn_mode: sr_config::Config::load(Path::new(sr_config::SYSTEM_PATH))
-            .map(|c| c.mode == sr_config::SharingMode::Vpn)
-            .unwrap_or(false),
+        secrets: secrets(&config),
+        vpn_mode: config.mode == sr_config::SharingMode::Vpn,
     }
 }
 

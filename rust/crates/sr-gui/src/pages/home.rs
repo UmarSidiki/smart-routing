@@ -35,8 +35,8 @@ pub fn show(ui: &mut Ui, m: &mut Model) {
     ui.label(RichText::new("Connections").strong().size(15.0));
 
     let cols = ((ui.available_width() / CARD_MIN_WIDTH).floor() as usize).max(1);
-    let width =
-        (ui.available_width() - ui.spacing().item_spacing.x * (cols as f32 - 1.0)) / cols as f32;
+    let width = (ui.available_width() - ui.spacing().item_spacing.x * (cols as f32 - 1.0) - 14.0)
+        / cols as f32;
     for row in stats.chunks(cols) {
         ui.horizontal_top(|ui| {
             for s in row {
@@ -66,26 +66,12 @@ fn hero(ui: &mut Ui, m: &mut Model, stats: &[LinkSnapshot], head: &view::Headlin
             ui.label(RichText::new(&head.title).font(egui::FontId::new(18.0, theme::semibold())));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let mode = m.snapshot.as_ref().map_or(m.store.config.mode, |s| s.mode);
-                let mut on = mode != sr_config::SharingMode::Off;
-                if toggle(ui, &mut on).changed() {
-                    let wanted = if on {
-                        if mode == sr_config::SharingMode::Off {
-                            sr_config::SharingMode::Vpn
-                        } else {
-                            mode
-                        }
-                    } else {
-                        sr_config::SharingMode::Off
-                    };
-                    match m.backend.set_mode(wanted) {
-                        Ok(()) => {
-                            m.store.config.mode = wanted;
-                            m.store.save();
-                        }
-                        Err(e) => m.store.message = Some(Err(e)),
-                    }
-                }
-                muted(ui, format!("Sharing: {}", mode.label()));
+                let color = if mode == sr_config::SharingMode::Off {
+                    theme::muted()
+                } else {
+                    theme::accent()
+                };
+                pill(ui, &mode.label().to_uppercase(), color);
             });
         });
         muted(ui, head.detail.clone());
@@ -140,6 +126,7 @@ fn hero(ui: &mut Ui, m: &mut Model, stats: &[LinkSnapshot], head: &view::Headlin
 fn link_card(ui: &mut Ui, m: &mut Model, s: &LinkSnapshot, paused: bool, off: bool) {
     let state = s.state[Family::V4.idx()];
     let tone = view::status_tone(state, paused, off);
+    let key = s.network.clone().unwrap_or_else(|| s.name.clone());
     card(ui, |ui| {
         let color = s.color.as_deref().unwrap_or_else(|| kind_color(s));
         let title = s.display_name.as_deref().unwrap_or(&s.name);
@@ -157,6 +144,16 @@ fn link_card(ui: &mut Ui, m: &mut Model, s: &LinkSnapshot, paused: bool, off: bo
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 status_badge(ui, tone, view::status_text(state, paused, off));
+                let mut on = m
+                    .store
+                    .config
+                    .link_for(s.network.as_deref(), &s.name)
+                    .is_none_or(sr_config::LinkConfig::in_use);
+                if toggle(ui, &mut on).changed() {
+                    m.store.config.set_enabled(&key, on);
+                    m.store.save();
+                }
+                ui.label(RichText::new("Use").size(12.0).color(theme::muted()));
             });
         });
         muted(ui, addresses(m, &s.name));
@@ -211,7 +208,9 @@ fn link_card(ui: &mut Ui, m: &mut Model, s: &LinkSnapshot, paused: bool, off: bo
                 ],
             );
         }
-        controls(ui, m, s);
+        ui.push_id(&s.name, |ui| {
+            egui::CollapsingHeader::new("Connection settings").show(ui, |ui| controls(ui, m, s));
+        });
         muted(
             ui,
             format!(
@@ -266,13 +265,6 @@ fn controls(ui: &mut Ui, m: &mut Model, s: &LinkSnapshot) {
     let mut link = m.store.config.links.get(&key).cloned().unwrap_or_default();
     let mut save = false;
     ui.horizontal(|ui| {
-        let mut on = link.in_use();
-        if toggle(ui, &mut on).changed() {
-            m.store.config.set_enabled(&key, on);
-            save = true;
-        }
-        ui.label("Use this connection");
-        ui.separator();
         ui.label("Name");
         let name = ui.add(
             egui::TextEdit::singleline(link.name.get_or_insert_with(String::new))

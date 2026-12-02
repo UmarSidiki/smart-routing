@@ -71,7 +71,7 @@ pub fn run_checks(f: &Facts) -> Vec<Check> {
     let usable = f
         .interfaces
         .iter()
-        .filter(|i| i.candidate && i.is_up())
+        .filter(|i| i.candidate && i.is_up() && !i.ipv4.is_empty())
         .count();
     let with_gateway = f
         .interfaces
@@ -133,8 +133,8 @@ fn linux_checks(f: &Facts) -> Vec<Check> {
             check(
                 "Old version",
                 Level::Fail,
-                "Route scripts from an earlier version are still installed and keep resetting your routes.",
-                "Move them aside (they are kept in /etc/smart-routing/legacy).",
+                "An older version is still installed and can change your routes or start its own tunnel.",
+                "Move it aside (kept in /etc/smart-routing/legacy).",
             ),
             Fix::DisableLegacy,
         ));

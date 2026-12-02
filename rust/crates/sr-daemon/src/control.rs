@@ -98,33 +98,18 @@ impl Control {
 
     fn handle(&self, mut stream: UnixStream) {
         let uid = peer_uid(&stream);
-        let reply = {
-            let mut reader = match stream.try_clone() {
-                Ok(s) => BufReader::new(s),
-                Err(e) => {
-                    let _ = stream.write_all(
-                        format!(
-                            "{}\n",
-                            serde_json::to_string(&Response::fail(e.to_string()))
-                                .unwrap_or_default()
-                        )
-                        .as_bytes(),
-                    );
-                    return;
-                }
-            };
+        let Ok(copy) = stream.try_clone() else {
+            return;
+        };
+        let mut reader = BufReader::new(copy);
+        loop {
             let mut line = String::new();
             match reader.read_line(&mut line) {
                 Ok(0) => return,
                 Ok(_) => {}
-                Err(e) => {
-                    let text =
-                        serde_json::to_string(&Response::fail(e.to_string())).unwrap_or_default();
-                    let _ = stream.write_all(format!("{text}\n").as_bytes());
-                    return;
-                }
+                Err(_) => return,
             }
-            match serde_json::from_str::<Request>(&line) {
+            let reply = match serde_json::from_str::<Request>(&line) {
                 Ok(request) if request.changes_anything() => {
                     if uid.is_some_and(|u| may_change(u, Path::new(USERS))) {
                         self.respond(request)
@@ -136,11 +121,14 @@ impl Control {
                 }
                 Ok(request) => self.respond(request),
                 Err(e) => Response::fail(format!("bad request: {e}")),
-            }
-        };
-        if let Ok(mut text) = serde_json::to_string(&reply) {
+            };
+            let Ok(mut text) = serde_json::to_string(&reply) else {
+                return;
+            };
             text.push('\n');
-            let _ = stream.write_all(text.as_bytes());
+            if stream.write_all(text.as_bytes()).is_err() {
+                return;
+            }
         }
     }
 

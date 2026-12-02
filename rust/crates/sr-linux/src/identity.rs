@@ -63,6 +63,50 @@ pub fn parse_nmcli(text: &str) -> HashMap<String, String> {
         .collect()
 }
 
+/// A NetworkManager connection profile the proxy can be trusted on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedNetwork {
+    pub name: String,
+    pub kind: String,
+    pub device: String,
+    /// The profile is connected right now.
+    pub active: bool,
+}
+
+/// Parse `nmcli -t -f NAME,TYPE,DEVICE connection show`.
+pub fn parse_saved_networks(text: &str) -> Vec<SavedNetwork> {
+    text.lines()
+        .filter_map(|line| {
+            let fields = split_escaped(line);
+            let name = fields.first()?.trim();
+            let kind = fields.get(1)?.trim();
+            let device = fields.get(2).map_or("", |d| d.trim());
+            if name.is_empty() || !matches!(kind, "802-11-wireless" | "802-3-ethernet" | "gsm") {
+                return None;
+            }
+            Some(SavedNetwork {
+                name: name.to_owned(),
+                kind: (*kind).to_owned(),
+                device: device.to_owned(),
+                active: !device.is_empty(),
+            })
+        })
+        .collect()
+}
+
+/// The saved Wi-Fi, wired and mobile profiles on this machine, so the proxy can be tied to a
+/// network by name instead of typing it.
+pub fn saved_networks() -> Vec<SavedNetwork> {
+    let text = Command::new("nmcli")
+        .args(["-t", "-f", "NAME,TYPE,DEVICE", "connection", "show"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    parse_saved_networks(&text)
+}
+
 /// Build the identity from nmcli text and two lookups, so tests need no host.
 pub fn from_parts(
     nmcli: &str,
@@ -170,6 +214,17 @@ mod tests {
     fn escaped_colons_stay_in_the_network_name() {
         let id = from_parts("wlan0:Cafe\\:Guest\n", &|_| None, &|_| false);
         assert_eq!(id.key("wlan0").as_deref(), Some("Cafe:Guest"));
+    }
+
+    #[test]
+    fn saved_profiles_keep_their_names_and_active_state() {
+        let text = "stormfiber Digi 5G:802-11-wireless:wlan0\nWired connection 2:802-3-ethernet:\nPhone:gsm:\nlo:loopback:lo\n";
+        let saved = parse_saved_networks(text);
+        assert_eq!(saved.len(), 3);
+        assert_eq!(saved[0].name, "stormfiber Digi 5G");
+        assert!(saved[0].active);
+        assert!(!saved[1].active);
+        assert_eq!(saved[2].kind, "gsm");
     }
 
     #[test]
