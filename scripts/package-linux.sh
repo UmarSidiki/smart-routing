@@ -26,7 +26,7 @@ STAGE="$DIST/stage"
 rm -rf "$DIST"
 mkdir -p "$STAGE"
 install -m 755 "$BIN_DIR/sr" "$BIN_DIR/smart-routing-gui" "$STAGE/"
-export ARCH VERSION STAGE
+export ARCH VERSION
 
 # Distro packages.
 if command -v nfpm >/dev/null; then
