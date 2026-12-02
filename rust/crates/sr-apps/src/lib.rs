@@ -309,6 +309,7 @@ mod tests {
         assert_eq!(desktop_name("[Other]\nName=x\n"), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_socket_inode_is_found_in_the_users_processes() {
         let root = std::env::temp_dir().join(format!("sr-apps-{}", std::process::id()));

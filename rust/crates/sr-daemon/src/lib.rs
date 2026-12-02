@@ -3,6 +3,8 @@
 
 #[cfg(target_os = "linux")]
 pub mod apps;
+/// The service's control socket; the service itself runs on Linux only.
+#[cfg(target_os = "linux")]
 pub mod control;
 pub mod engine;
 pub mod events;

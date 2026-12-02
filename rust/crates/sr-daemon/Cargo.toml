@@ -14,10 +14,11 @@ sr-platform = { path = "../sr-platform" }
 sr-proxy = { path = "../sr-proxy" }
 sr-api = { path = "../sr-api" }
 sr-vpn = { path = "../sr-vpn" }
-sr-apps = { path = "../sr-apps" }
 serde_json = "1"
 
-[target.'cfg(unix)'.dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
+# App rules and the control socket's peer check are used by the Linux service only.
+sr-apps = { path = "../sr-apps" }
 rustix = { version = "1", features = ["net"] }
 
 [lints]

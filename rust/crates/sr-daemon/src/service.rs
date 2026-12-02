@@ -1,13 +1,10 @@
 //! The long-running loop: wake on network events or a timer, run one engine round, apply if changed.
 
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader};
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use std::{fs, thread};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use sr_config::{Config, SharingMode};
 use sr_core::allowance::{self, period_key, Usage};
@@ -17,15 +14,26 @@ use sr_linux::model::Interface;
 use sr_linux::weights;
 
 use crate::engine::{Engine, Round};
-use crate::events;
 use crate::probe;
-use crate::snapshot;
-use crate::usage;
+
+// The service loop itself runs on Linux only.
+#[cfg(target_os = "linux")]
+use {
+    crate::{events, snapshot, usage},
+    std::io::{BufRead, BufReader},
+    std::process::{Command, Stdio},
+    std::sync::mpsc::{self, RecvTimeoutError},
+    std::thread,
+    std::time::{Duration, Instant},
+};
 
 pub const WEIGHTS_FILE: &str = "/etc/smart-multipath.weights";
 pub const DISABLED_FLAG: &str = "/etc/smart-routing/disabled";
+#[cfg(target_os = "linux")]
 const TICK: Duration = Duration::from_secs(5);
+#[cfg(target_os = "linux")]
 const DEBOUNCE: Duration = Duration::from_millis(400);
+#[cfg(target_os = "linux")]
 const OWN_METRIC: u32 = 10;
 
 pub use sr_platform::is_root;
@@ -281,6 +289,7 @@ pub enum Wake {
     Settings,
 }
 
+#[cfg(target_os = "linux")]
 fn spawn_monitor(tx: mpsc::Sender<Wake>) -> std::io::Result<()> {
     let mut child = Command::new("ip")
         .args(events::MONITOR_ARGS)
@@ -317,7 +326,7 @@ pub fn run_forever(log: &dyn Fn(&str)) -> Result<(), String> {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (&engine, log);
+        let _ = (&mut engine, log);
         Err("the background service runs on Linux only".into())
     }
 }

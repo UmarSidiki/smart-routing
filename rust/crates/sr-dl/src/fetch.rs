@@ -89,10 +89,16 @@ impl HttpFetcher {
         let clients = interfaces
             .iter()
             .map(|iface| {
+                #[cfg(windows)]
+                let _ = iface;
+                #[cfg_attr(windows, allow(unused_mut))]
                 let mut b = Client::builder()
                     .connect_timeout(Duration::from_secs(8))
                     .timeout(None::<Duration>)
                     .pool_max_idle_per_host(32);
+                // reqwest binds to an adapter on Unix only; on Windows every client is unbound
+                // (a known gap, see docs/requirements.md).
+                #[cfg(unix)]
                 if let Some(name) = iface {
                     b = b.interface(name);
                 }
