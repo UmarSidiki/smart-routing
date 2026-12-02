@@ -1,11 +1,13 @@
 # Changelog
 
-## 0.3.0 - 2026-12-02
+## Unreleased
 
-The Rust workspace is 0.3.0, so an upgrade sorts after the last Python release (0.2.0).
-
+- VPN mode is fast on real machines again: app rules are resolved once per round instead of reading the config and running NetworkManager and `ip` for every new connection; the adapter reads and writes whole packets with no queue in between; each connection's two directions relay on their own, so a side that has finished sending no longer cuts the reply; and a link that has not connected within 350 ms is raced by another one.
+- Route mode with a phone proxy combines again: the phone's adapter `srp0` joins the route next to the direct links with its own share, instead of replacing them only when they fail. The phone's own network stays kept for the proxy while the proxy app is not answering, so the tether no longer flips in and out of sharing.
+- UDP is never sent to a phone proxy (it cannot carry it) and no longer loops back into the adapter. App rules also match UDP and programs started from a terminal (by their executable name), and an app whose chosen connection is offline waits for it instead of using every connection.
+- `scripts/test-netns.sh` runs route mode, VPN mode, a stand-in phone proxy and an app rule end to end in private network namespaces, with a speed comparison (`bench`); CI runs it too.
 - Speed test works again: it measures real adapters only (never a phone-proxy slot), skips connections that are off or kept for a proxy, reads a plain stream instead of a huge `Range` that Cloudflare answers with 403, and uses a 50 MB test file. `sr speedtest --links a,b` picks connections.
-- Health can fix more: a prominent **Fix automatically** button for every fixable check (even one), a **Restart service** action, a clear "What to do" block for every problem, detection of an older (Python) daemon still running as the service, and `sr doctor --fix`.
+- Health can fix more: a prominent **Fix automatically** button for every fixable check (even one), a **Restart service** action, a clear "What to do" block for every problem, detection of an earlier version's daemon still running as the service, and `sr doctor --fix`.
 - Phone proxies are pinned to the adapter that reaches them, so VPN mode's `sr0` routes cannot swallow the hop to the phone. The service's 15 s phone check pauses after 3 failures and resumes after 2 successes; the 120 s handshake stays as the deeper check.
 - Scan reports the NetworkManager/USB-serial network name, and the Proxy page accepts a port for a trusted-network proxy.
 - Home has a Sharing switch (off, route mode, VPN mode) and says "sharing" only when traffic is really shared.

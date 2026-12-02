@@ -33,6 +33,8 @@ pub struct Engine {
     pub srp0_ready: bool,
     /// Off, Route or VPN. Off removes our routes and leaves normal routing.
     pub mode: SharingMode,
+    /// App rules resolved to adapter and proxy names, refreshed every round for VPN mode.
+    pub app_rules: sr_vpn::AppRules,
     last_commands: Option<Vec<Vec<String>>>,
 }
 
@@ -79,6 +81,7 @@ impl Engine {
             srp0_ready: false,
             // Before a config is read, behave like today: route mode.
             mode: SharingMode::Route,
+            app_rules: sr_vpn::AppRules::default(),
             last_commands: None,
         }
     }
@@ -153,20 +156,25 @@ impl Engine {
             .filter(|s| s.present && s.state[Family::V4.idx()] == LinkState::Down)
             .map(|s| s.name.clone())
             .collect();
-        let direct_live = snapshot.iter().any(|s| {
-            !s.phone && s.present && s.usable && s.state[Family::V4.idx()] == LinkState::Up
-        });
         let mut plan = plan::build(interfaces, weights, &paused, health_on, self.v6);
-        if self.mode == SharingMode::Route && self.srp0_ready && !direct_live {
+        if self.mode == SharingMode::Route && self.srp0_ready {
             if let Some(proxy) = self.proxies.first() {
-                // Phones are slow and metered: route mode uses one only when no direct link works.
-                plan.uplinks.clear();
-                plan.uplinks.push(Uplink {
-                    name: sr_vpn::PHONE_ADAPTER.into(),
-                    gateway: None,
-                    gateway6: None,
-                    weight: weights.get(&proxy.name).copied().unwrap_or(1).max(1),
+                // The phone proxy joins the route next to the direct links, with its own share,
+                // once its check has passed; while it is off, paused or failing it stays out.
+                let working = snapshot.iter().any(|s| {
+                    s.name == proxy.name
+                        && s.present
+                        && s.usable
+                        && s.state[Family::V4.idx()] == LinkState::Up
                 });
+                if working {
+                    plan.uplinks.push(Uplink {
+                        name: sr_vpn::PHONE_ADAPTER.into(),
+                        gateway: None,
+                        gateway6: None,
+                        weight: weights.get(&proxy.name).copied().unwrap_or(1).max(1),
+                    });
+                }
             }
         }
         if self.mode != SharingMode::Route {
@@ -333,8 +341,12 @@ mod tests {
         }
     }
 
+    fn uplink_names(r: &Round) -> Vec<&str> {
+        r.plan.uplinks.iter().map(|u| u.name.as_str()).collect()
+    }
+
     #[test]
-    fn route_mode_uses_the_phone_adapter_only_as_a_fallback() {
+    fn route_mode_adds_the_phone_adapter_next_to_the_direct_links() {
         let (mut e, clock) = engine();
         let cfg = sr_config::Config::parse(
             "mode = \"route\"\n[[proxies]]\nname = \"phone\"\naddr = \"192.168.42.129:1080\"\n",
@@ -343,25 +355,29 @@ mod tests {
         e.configure(&cfg, &HashMap::new(), &cfg.proxies);
         let ls = [link("eno1", "1.1.1.1")];
         let without = e.step(&ls, &HashMap::new(), true, &|_, _| true);
-        assert!(without.plan.uplinks.iter().all(|u| u.name != "srp0"));
+        assert_eq!(uplink_names(&without), ["eno1"], "no adapter yet");
+
         e.srp0_ready = true;
-        let healthy = e.step(&ls, &HashMap::new(), true, &|_, _| true);
+        let both = e.step(&ls, &HashMap::new(), true, &|_, _| true);
+        assert_eq!(uplink_names(&both), ["eno1", "srp0"]);
         assert!(
-            healthy.plan.uplinks.iter().all(|u| u.name != "srp0"),
-            "a working direct link is preferred: {:?}",
-            healthy.plan.uplinks
-        );
-        clock.advance(16.0);
-        let down = e.step(&ls, &HashMap::new(), true, &|_, _| false);
-        assert_eq!(down.plan.uplinks.len(), 1);
-        assert_eq!(down.plan.uplinks[0].name, "srp0");
-        assert!(
-            down.commands
+            both.commands
                 .iter()
-                .any(|c| c.join(" ").contains("dev srp0")),
+                .any(|c| c.join(" ").contains("nexthop dev srp0")),
             "{:?}",
-            down.commands
+            both.commands
         );
+
+        // The phone stops answering: it leaves the route and the direct link stays.
+        clock.advance(sr_core::scheduler::PROBE_EVERY_PHONE + 1.0);
+        let phone_down = e.step(&ls, &HashMap::new(), true, &|n, _| n != "phone");
+        assert_eq!(uplink_names(&phone_down), ["eno1"]);
+
+        // Switched off: out as well, however healthy it is.
+        let off = HashMap::from([("phone".to_owned(), 0)]);
+        clock.advance(5.0);
+        let switched_off = e.step(&ls, &off, true, &|_, _| true);
+        assert_eq!(uplink_names(&switched_off), ["eno1"]);
     }
 
     #[test]

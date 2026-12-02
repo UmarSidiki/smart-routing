@@ -111,6 +111,15 @@ pub fn resolve_proxies(
                     .iter()
                     .any(|n| identity.key(&i.name).as_deref() == Some(n.as_str()) || i.name == *n)
         });
+        if let (Some(link), false) = (adapter, proxy.networks.is_empty()) {
+            // A trusted proxy network carries only traffic to the proxy, also while the proxy
+            // app is not answering: otherwise the tether would flip into sharing and back.
+            excluded.insert(link.name.clone());
+            notes.push(format!(
+                "{} is kept for the phone proxy {}.",
+                link.name, proxy.name
+            ));
+        }
         let addr = match proxy.addr {
             Some(addr) => Some(addr),
             None => {
@@ -145,13 +154,6 @@ pub fn resolve_proxies(
                 Some(addr)
             }
         };
-        if let (Some(link), false) = (adapter, proxy.networks.is_empty()) {
-            excluded.insert(link.name.clone());
-            notes.push(format!(
-                "{} is kept for the phone proxy {}.",
-                link.name, proxy.name
-            ));
-        }
         let mut one = proxy.clone();
         one.addr = addr;
         one.via = adapter.map(|link| link.name.clone());
@@ -328,39 +330,6 @@ fn start_vpn(engine: &Engine) -> Result<sr_vpn::Handle, String> {
     ));
     let index_pinned = Arc::clone(&pinned);
     let index_of = Arc::new(move |name: &str| index_pinned.platform().interface_index(name));
-    let rule_pinned = Arc::clone(&pinned);
-    let rule_for = Arc::new(move |port: u16, remote: std::net::SocketAddr| {
-        let config = Config::load(Path::new(sr_config::SYSTEM_PATH)).ok()?;
-        if config.apps.is_empty() {
-            return None;
-        }
-        let app = sr_apps::lookup(port, remote)?;
-        let rule = config
-            .apps
-            .iter()
-            .find(|r| r.id == app.id || r.id == app.name)?;
-        let identity = identity::snapshot();
-        let links = rule_pinned.platform().interfaces().ok()?;
-        let allowed = rule
-            .connections
-            .iter()
-            .filter_map(|key| {
-                links
-                    .iter()
-                    .find(|i| {
-                        identity.key(&i.name).as_deref() == Some(key.as_str()) || i.name == *key
-                    })
-                    .map(|i| i.name.clone())
-            })
-            .collect();
-        Some(sr_vpn::AppChoice {
-            id: app.id,
-            name: app.name,
-            allowed,
-            backup: rule.backup.clone(),
-            limit_mbit: rule.limit_mbit,
-        })
-    });
     sr_vpn::start(sr_vpn::Options {
         adapter: sr_vpn::ADAPTER.into(),
         address4: sr_vpn::ADDRESS4.parse().expect("literal"),
@@ -370,7 +339,19 @@ fn start_vpn(engine: &Engine) -> Result<sr_vpn::Handle, String> {
         scheduler: Arc::clone(&engine.scheduler),
         dialer,
         index_of,
-        rule_for,
+        apps: Arc::clone(&engine.app_rules),
+        identify: Arc::new(|udp, port, remote| {
+            let proto = if udp {
+                sr_apps::Proto::Udp
+            } else {
+                sr_apps::Proto::Tcp
+            };
+            sr_apps::lookup(proto, port, remote).map(|a| sr_vpn::Seen {
+                id: a.id,
+                name: a.name,
+                exe: a.exe,
+            })
+        }),
         log: Arc::new(|m: &str| eprintln!("smart-routing: {m}")),
     })
 }
@@ -397,7 +378,8 @@ fn start_phone_tunnel(engine: &Engine, proxy: &str) -> Result<sr_vpn::Handle, St
         scheduler: Arc::clone(&engine.scheduler),
         dialer,
         index_of,
-        rule_for: Arc::new(|_, _| None),
+        apps: sr_vpn::AppRules::default(),
+        identify: Arc::new(|_, _, _| None),
         log: Arc::new(|m: &str| eprintln!("smart-routing: {m}")),
     })
 }
@@ -555,6 +537,13 @@ fn run_forever_linux(engine: &mut Engine, log: &dyn Fn(&str)) -> Result<(), Stri
         }
         match run_once(engine, true, Some(&mut usage)) {
             Ok(round) => {
+                // VPN mode reads these for every new flow; resolving them here keeps that cheap.
+                *engine.app_rules.write().unwrap_or_else(|e| e.into_inner()) = crate::apps::resolve(
+                    &config.apps,
+                    &round.identity,
+                    &round.interfaces,
+                    &round.proxies,
+                );
                 if round.changed {
                     log(&format!(
                         "applied: ip {}",

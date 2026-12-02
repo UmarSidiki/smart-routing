@@ -23,6 +23,9 @@ pub struct App {
     /// Stable id: the systemd scope's app name, or the executable path.
     pub id: String,
     pub name: String,
+    /// The executable's file name (`curl`, `firefox`). A program started from a terminal shares
+    /// the terminal's scope, so rules also match on this.
+    pub exe: String,
 }
 
 /// A hex address field from `/proc/net/*`: little-endian IPv4 or four little-endian IPv6 words.
@@ -47,20 +50,35 @@ fn parse_addr(text: &str) -> Option<SocketAddr> {
     Some(SocketAddr::new(ip, port))
 }
 
-/// The owner of the flow whose local port is `local_port` and whose peer is `remote`.
+/// The owner of the flow whose local port is `local_port` and whose peer is `remote`. An
+/// unconnected UDP socket lists no peer, so it matches on its local port when nothing else does.
 pub fn owner_in(table: &str, local_port: u16, remote: SocketAddr) -> Option<Owner> {
-    table.lines().skip(1).find_map(|line| {
+    let mut unconnected = None;
+    for line in table.lines().skip(1) {
         let fields: Vec<&str> = line.split_whitespace().collect();
-        let local = parse_addr(fields.get(1)?)?;
-        let peer = parse_addr(fields.get(2)?)?;
-        if local.port() != local_port || peer != remote {
-            return None;
+        let (Some(local), Some(peer)) = (
+            fields.get(1).and_then(|f| parse_addr(f)),
+            fields.get(2).and_then(|f| parse_addr(f)),
+        ) else {
+            continue;
+        };
+        if local.port() != local_port {
+            continue;
         }
-        Some(Owner {
-            uid: fields.get(7)?.parse().ok()?,
-            inode: fields.get(9)?.parse().ok()?,
-        })
-    })
+        let owner = || {
+            Some(Owner {
+                uid: fields.get(7)?.parse().ok()?,
+                inode: fields.get(9)?.parse().ok()?,
+            })
+        };
+        if peer == remote {
+            return owner();
+        }
+        if peer.ip().is_unspecified() && peer.port() == 0 && unconnected.is_none() {
+            unconnected = owner();
+        }
+    }
+    unconnected
 }
 
 /// The last component of the cgroup path, which names the systemd scope on a desktop session.
@@ -194,20 +212,26 @@ fn display_name(id: &str, exe: &str) -> String {
 }
 
 /// Find the app behind a flow, if the kernel tables still know it.
-pub fn lookup(local_port: u16, remote: SocketAddr) -> Option<App> {
-    let table = if remote.is_ipv4() {
-        read(Path::new("/proc/net/tcp"))?
-    } else {
-        read(Path::new("/proc/net/tcp6"))?
+pub fn lookup(proto: Proto, local_port: u16, remote: SocketAddr) -> Option<App> {
+    let file = match (proto, remote.is_ipv4()) {
+        (Proto::Tcp, true) => "/proc/net/tcp",
+        (Proto::Tcp, false) => "/proc/net/tcp6",
+        (Proto::Udp, true) => "/proc/net/udp",
+        (Proto::Udp, false) => "/proc/net/udp6",
     };
+    let table = read(Path::new(file))?;
     let owner = owner_in(&table, local_port, remote)?;
     let pid = pid_for_inode(Path::new("/proc"), owner.uid, owner.inode)?;
     let id = app_id(pid)?;
     let exe = fs::read_link(Path::new("/proc").join(pid.to_string()).join("exe"))
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| id.clone());
+    let base = Path::new(&exe)
+        .file_name()
+        .map_or_else(|| exe.clone(), |n| n.to_string_lossy().into_owned());
     Some(App {
         name: display_name(&id, &exe),
+        exe: base,
         id,
     })
 }
@@ -221,6 +245,22 @@ mod tests {
    0: 0100007F:1F90 08080808:0050 01 00000000:00000000 00:00000000 00000000  1000        0 4242 1
    1: 0100007F:1F91 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 4343 1
 ";
+
+    #[test]
+    fn an_unconnected_udp_socket_matches_on_its_port_alone() {
+        const UDP: &str = "\
+  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+ 100: 00000000:9C40 00000000:0000 07 00000000:00000000 00:00000000 00000000  1000        0 5151 2
+";
+        assert_eq!(
+            owner_in(UDP, 40000, "1.1.1.1:53".parse().unwrap()),
+            Some(Owner {
+                uid: 1000,
+                inode: 5151
+            })
+        );
+        assert_eq!(owner_in(UDP, 40001, "1.1.1.1:53".parse().unwrap()), None);
+    }
 
     #[test]
     fn finds_the_owner_by_local_port_and_peer() {

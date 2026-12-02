@@ -2,6 +2,7 @@
 //! adapters so [`engine::Engine`] can be tested with fakes.
 
 #[cfg(target_os = "linux")]
+pub mod apps;
 pub mod control;
 pub mod engine;
 pub mod events;
