@@ -18,8 +18,13 @@ On Linux the installer names the right package command if `ip` is missing: `sudo
 git clone https://github.com/UmarSidiki/smart-routing.git
 cd smart-routing
 ./scripts/install.sh              # builds in release mode; on Linux runs `sudo sr install`
-                                  # and removes older copies from ~/.local/bin
 ```
+
+The script also closes an open Smart Routing window and reopens it with the new version, removes
+older copies from `~/.local/bin` and the menu entries they wrote, and checks that the service
+started. If Smart Routing is already installed from a `.deb`, `.rpm` or Arch package it stops and
+says how to remove the package, since two copies would each have a service (`--force` installs
+anyway).
 
 `sr install` places these files, then runs `systemctl daemon-reload` and `systemctl enable --now smart-routing.service`:
 
@@ -59,18 +64,17 @@ file without `mode` starts in VPN mode on Linux and route mode elsewhere. The fo
 
 ```bash
 git pull
-./scripts/install.sh              # replaces the program and restarts the service, keeps your config
-sudo systemctl restart smart-routing
+./scripts/install.sh              # replaces the program, restarts the service and the window, keeps your config
 ```
 
 ## Remove
 
 ```bash
-sudo sr cleanup                   # remove our routes, sr0 and IPv6 blocks now
-sudo sr uninstall                 # removes the program, the unit, the menu entry and the users file; keeps the config
-./scripts/uninstall.sh            # removes any copies in ~/.local/bin (macOS, Windows, older installs)
+./scripts/uninstall.sh            # stops the service, runs `sudo sr uninstall`, removes ~/.local/bin copies; keeps settings
+./scripts/uninstall.sh --purge    # also deletes /etc/smart-routing, /var/lib/smart-routing and ~/.config/smart-routing
 ```
 
 Stopping the service runs `sr cleanup` through `ExecStopPost`, so routes return to normal
-immediately; a crash does the same. Delete `/etc/smart-routing/` and
-`~/.config/smart-routing/` by hand if you also want the settings gone.
+immediately; a crash does the same. `sudo sr uninstall` alone does the system part. A package is
+removed with its package manager (`sudo apt remove smart-routing`, `sudo dnf remove
+smart-routing`, `sudo pacman -R smart-routing`); `uninstall.sh` says which.
