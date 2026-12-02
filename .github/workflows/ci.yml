@@ -30,7 +30,7 @@ jobs:
           workspaces: rust
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
+      - run: cargo test --no-fail-fast
 
   netns:
     # Route mode, VPN mode, a stand-in phone proxy and an app rule, end to end in private

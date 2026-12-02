@@ -109,7 +109,8 @@ fn start_with(
     let proxy = Arc::new(Proxy::new(
         sched.clone(),
         fake.clone(),
-        Duration::from_secs(2),
+        // Windows retries a refused connect for about 2 s before reporting it.
+        Duration::from_secs(if cfg!(windows) { 5 } else { 2 }),
     ));
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = l.local_addr().unwrap();

@@ -10,6 +10,19 @@ fn socket(addr: SocketAddr) -> io::Result<Socket> {
     Socket::new(Domain::for_address(addr), Type::STREAM, Some(Protocol::TCP))
 }
 
+/// Connect and turn the socket into a stream. macOS can report a connect as failed ("no error
+/// set after POLLHUP") when the far end accepted and closed at once; a socket that has a peer
+/// did connect, and the closed connection shows up as end-of-file on the first read.
+fn connect(socket: Socket, addr: SocketAddr, timeout: Duration) -> io::Result<TcpStream> {
+    if let Err(e) = socket.connect_timeout(&addr.into(), timeout) {
+        if socket.peer_addr().is_err() {
+            return Err(e);
+        }
+    }
+    socket.set_tcp_nodelay(true)?;
+    Ok(socket.into())
+}
+
 /// Connect out of the interface with this index (`SO_BINDTODEVICE` / `IP_BOUND_IF`).
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn dial_via_index(index: u32, addr: SocketAddr, timeout: Duration) -> io::Result<TcpStream> {
@@ -20,9 +33,7 @@ pub fn dial_via_index(index: u32, addr: SocketAddr, timeout: Duration) -> io::Re
     } else {
         socket.bind_device_by_index_v6(index)?;
     }
-    socket.connect_timeout(&addr.into(), timeout)?;
-    socket.set_tcp_nodelay(true)?;
-    Ok(socket.into())
+    connect(socket, addr, timeout)
 }
 
 /// Connect from a link's own address. This is the portable fallback and the Windows method:
@@ -30,9 +41,7 @@ pub fn dial_via_index(index: u32, addr: SocketAddr, timeout: Duration) -> io::Re
 pub fn dial_from_ip(local: IpAddr, addr: SocketAddr, timeout: Duration) -> io::Result<TcpStream> {
     let socket = socket(addr)?;
     socket.bind(&SocketAddr::new(local, 0).into())?;
-    socket.connect_timeout(&addr.into(), timeout)?;
-    socket.set_tcp_nodelay(true)?;
-    Ok(socket.into())
+    connect(socket, addr, timeout)
 }
 
 #[cfg(test)]
