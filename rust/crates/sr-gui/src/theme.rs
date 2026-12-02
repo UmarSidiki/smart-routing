@@ -106,9 +106,15 @@ fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+/// How large the whole window is drawn: 14.5 px body text shows at about 12.5 px.
+const SCALE: f32 = 0.86;
+
 /// Install fonts once; colors are applied by `apply_colors` whenever the mode changes.
 pub fn apply(ctx: &egui::Context) {
     install_fonts(ctx);
+    // The sizes below are drawn at this scale in both themes: text, controls and icons together,
+    // so the window keeps its proportions. Ctrl+plus and Ctrl+minus still change it.
+    ctx.set_zoom_factor(SCALE);
     ctx.set_theme(egui::ThemePreference::System);
     // Both the light and the dark style: egui keeps one per theme, and the light one would
     // otherwise keep egui's small default sizes.

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The window is drawn about 14 % smaller and the same size in light and dark mode (dark mode looked oversized). Ctrl+plus and Ctrl+minus still zoom.
 - Ping in VPN mode goes out a real link and is answered only when the internet answers; before, it was answered on this computer and always looked fine.
 - Game mode ignores DNS, NTP, QUIC and mDNS, so browsing no longer pins an app to one link as if it were a game.
 - `./scripts/install.sh` installs system-wide on Linux (`sudo sr install`) and removes older copies in `~/.local/bin`, which came first on PATH and kept an outdated version running.
